@@ -61,22 +61,40 @@ y.metric("Wants", sgd(b.wants), delta=f"{b.share(b.wants):.0%} of take-home", de
 z.metric("Left to save", sgd(b.left), delta=f"{b.share(b.left):.0%} of take-home",
          delta_color="off", delta_arrow="off")
 
-fig = base_figure(height=150)
-for name, amount, colour in (("Needs", b.needs, SERIES[0]), ("Wants", b.wants, SERIES[1]),
-                             ("Left to save", max(0.0, b.left), SERIES[2])):
-    fig.add_trace(go.Bar(x=[amount], y=[""], orientation="h", name=name, marker_color=colour,
-                         marker_line=dict(color=SURFACE, width=2),
-                         hovertemplate=f"{name}: $%{{x:,.0f}}<extra></extra>"))
-for share, text in ((0.5, "50%: needs"), (0.8, "80%: needs and wants")):
-    fig.add_vline(x=share * b.take_home, line=dict(color=INK_2, width=1, dash="dash"),
-                  annotation_text=text, annotation_position="top",
-                  annotation_font_color=INK_2)
-fig.update_layout(barmode="stack", hovermode="closest", margin=dict(t=30),
-                  legend=dict(traceorder="normal"))
-fig.update_xaxes(tickprefix="$", tickformat="~s", showgrid=False,
-                 range=[0, max(b.take_home, b.total) * 1.02])
-fig.update_yaxes(visible=False)
-show(fig)
+PARTS = ("Needs", "Wants", "Left to save")
+COLOURS = [SERIES[0], SERIES[1], SERIES[2]]
+guide = [sp.GUIDE["needs"], sp.GUIDE["wants"], sp.GUIDE["saving"]]
+yours = [b.needs, b.wants, max(0.0, b.left)]
+
+
+def donut(values, title, hover):
+    fig = base_figure(height=320)
+    fig.add_trace(go.Pie(
+        labels=PARTS, values=values, hole=0.55, sort=False, direction="clockwise",
+        marker=dict(colors=COLOURS, line=dict(color=SURFACE, width=2)),
+        texttemplate="%{percent:.0%}", insidetextorientation="horizontal",
+        textfont=dict(color="#ffffff", size=14), hovertemplate=hover))
+    fig.update_layout(margin=dict(t=10, b=10, l=10, r=10), showlegend=True,
+                      legend=dict(orientation="h", y=-0.05, x=0.5, xanchor="center",
+                                  traceorder="normal"),
+                      annotations=[dict(text=title, showarrow=False, font=dict(size=15,
+                                                                               color=INK_2))])
+    return fig
+
+
+left_col, right_col = st.columns(2)
+with left_col:
+    st.markdown("**Your take-home pay**")
+    show(donut(yours, sgd(b.take_home),
+               "%{label}: $%{value:,.0f}<br>%{percent} of "
+               + ("take-home" if b.left >= 0 else "spending") + "<extra></extra>"))
+with right_col:
+    st.markdown("**The 50/30/20 guide**")
+    show(donut(guide, "50/30/20", "%{label}: %{percent}<extra></extra>"))
+if b.left < 0:
+    st.warning(md(f"You spend {sgd(-b.left)} a month more than you take home, so nothing "
+                  "is left to save. The chart on the left shows your spending only."),
+               icon=":material/warning:")
 
 checks = b.checks
 rows = [("Needs", "needs", f"at most {sp.GUIDE['needs']:.0%}"),
