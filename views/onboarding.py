@@ -4,7 +4,7 @@ import streamlit as st
 
 from fa import store
 from views import interview
-from views.common import DISCLAIMER, persist, today
+from views.common import DISCLAIMER, persist, storage_note, today
 
 st.title("Replacing My FA")
 
@@ -45,9 +45,5 @@ if right.button("Explore with a sample client"):
     persist()
     st.rerun()
 
-if store.disk_enabled():
-    st.caption("Your answers are saved on this computer only. Nothing is sent anywhere.")
-else:
-    st.caption("Your answers stay in this browser session. You can download them from the "
-               "Profile page to keep them.")
+st.caption(storage_note())
 st.caption(DISCLAIMER)

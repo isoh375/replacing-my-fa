@@ -155,3 +155,41 @@ def actions(plan: Plan) -> list[Action]:
             f"{match.why} ({match.value_label}: ${match.value:,.0f})",
             "Schemes and news"))
     return out
+
+
+def todo(plan: Plan, items: list) -> list[Action]:
+    """The home page's to-do list: goal shortfalls and spending first, then the
+    adviser's actions. `items` are the goal assessments for this plan."""
+    from . import goals as goal_engine
+    from . import spending as sp
+
+    p, out = plan.profile, []
+    money = goal_engine.budget(items, plan.take_home, p.monthly_expenses)
+    if not money["affordable"]:
+        out.append(Action(
+            "Your goals need more than you have spare",
+            f"Together they need ${money['needed']:,.0f} a month and you have "
+            f"${money['surplus']:,.0f} left after spending. Push a date back, lower a target, "
+            "or trim spending.", "Your plan"))
+    for a in items:
+        if a.status == "Behind" and a.goal.kind != "protect":
+            out.append(Action(
+                f"Add ${a.shortfall:,.0f} a month to {a.goal.name}",
+                f"It needs ${a.required_monthly:,.0f} a month to be ready by {a.goal.year}. "
+                + a.pace, "Your plan"))
+    if sp.clean(p.spending):
+        b = sp.breakdown(p.spending, plan.take_home)
+        wants_share, wants_ok = b.checks["wants"]
+        if not wants_ok:
+            biggest = sp.biggest_want(p.spending)
+            out.append(Action(
+                "Spend less on wants",
+                f"Wants take {wants_share:.0%} of your take-home pay against a guide of 30%. "
+                f"The biggest is {sp.CATEGORIES[biggest].label.lower()}, at "
+                f"${p.spending[biggest]:,.0f} a month.", "Spending"))
+    else:
+        out.append(Action(
+            "Break your spending into categories",
+            f"You spend about ${p.monthly_expenses:,.0f} a month. Splitting it into categories "
+            "shows where it goes and where you could spend less.", "Spending"))
+    return out + [x for x in actions(plan) if x.page != "Investing"]

@@ -1,8 +1,7 @@
 import streamlit as st
 
 from fa import goals as goal_engine
-from fa import spending as sp
-from fa.plan import actions
+from fa.plan import todo
 from views.common import DISCLAIMER, assessments, bullet_chart, md, plan, sgd, show, status_badge
 
 pl = plan()
@@ -54,40 +53,10 @@ for a in items:
                            f"goes in now. {sgd(a.shortfall)} a month short."))
 
 st.subheader("What to do next")
-todo = []
-if not money["affordable"]:
-    todo.append((
-        "Your goals need more than you have spare",
-        f"Together they need {sgd(money['needed'])} a month and you have "
-        f"{sgd(money['surplus'])} left after spending. Push a date back, lower a target, "
-        "or trim spending.", "Your plan"))
-for a in items:
-    if a.status == "Behind" and a.goal.kind != "protect":
-        todo.append((
-            f"Add {sgd(a.shortfall)} a month to {a.goal.name}",
-            f"It needs {sgd(a.required_monthly)} a month to be ready by {a.goal.year}. "
-            + a.pace, "Your plan"))
-if sp.clean(p.spending):
-    b = sp.breakdown(p.spending, pl.take_home)
-    wants_share, wants_ok = b.checks["wants"]
-    if not wants_ok:
-        biggest = sp.CATEGORIES[sp.biggest_want(p.spending)].label.lower()
-        todo.append((
-            "Spend less on wants",
-            f"Wants take {wants_share:.0%} of your take-home pay against a guide of 30%. "
-            f"The biggest is {biggest}, at {sgd(p.spending[sp.biggest_want(p.spending)])} "
-            "a month.", "Spending"))
-else:
-    todo.append((
-        "Break your spending into categories",
-        f"You spend about {sgd(p.monthly_expenses)} a month. Splitting it into categories "
-        "shows where it goes and where you could spend less.", "Spending"))
-todo += [(x.title, x.detail, x.page) for x in actions(pl) if x.page != "Investing"]
-
-for i, (title, detail, page) in enumerate(todo, start=1):
+for i, x in enumerate(todo(pl, items), start=1):
     with st.container(border=True):
-        st.markdown(f"**{i}. {md(title)}**")
-        st.markdown(md(detail))
-        st.caption(f"More on the {page} page")
+        st.markdown(f"**{i}. {md(x.title)}**")
+        st.markdown(md(x.detail))
+        st.caption(f"More on the {x.page} page")
 
 st.caption(DISCLAIMER)

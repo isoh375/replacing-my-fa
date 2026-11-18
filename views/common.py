@@ -29,12 +29,42 @@ STATUS = {   # status -> (badge colour, icon)
 }
 
 
+@st.cache_resource
+def get_store():
+    return store.open_store()
+
+
+def auth_enabled() -> bool:
+    """Sign-in is on when .streamlit/secrets.toml (or the host's secrets) has an [auth] section."""
+    try:
+        return "auth" in st.secrets
+    except Exception:       # no secrets file at all
+        return False
+
+
+def current_user() -> str:
+    """The id plans are saved under: the Google account, or the one local user."""
+    if not auth_enabled():
+        return store.LOCAL_USER
+    return "google:" + str(st.user.get("sub") or st.user.get("email"))
+
+
+def storage_note() -> str:
+    where = get_store().where
+    if where is None:
+        return "Your data lives only in this browser session. Download it to keep it."
+    if auth_enabled():
+        return ("Your profile, goals and check-ins are saved to your account, which only you "
+                "can open. You can download them or delete them at any time.")
+    return "Your answers are saved on this computer only. Nothing is sent anywhere."
+
+
 def state() -> dict:
     return st.session_state["state"]
 
 
 def persist() -> None:
-    store.save(state())
+    get_store().save(current_user(), state())
 
 
 def goals() -> list[Goal]:

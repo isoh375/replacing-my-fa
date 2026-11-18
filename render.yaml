@@ -1,0 +1,19 @@
+# Render blueprint for the web API and browser app. Secrets are entered in Render's dashboard.
+services:
+  - type: web
+    name: replacing-my-fa
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /api/config
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: FA_ENCRYPTION_KEY
+        sync: false

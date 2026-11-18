@@ -169,9 +169,8 @@ def test_sample_state_is_complete():
     assert all(goals.assess(g, pl, TODAY).lessons for g in store.goals_of(state))
 
 
-def test_state_survives_json(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "PATH", tmp_path / "plan.json")
-    monkeypatch.delenv("FA_NO_DISK", raising=False)
+def test_state_survives_the_database(tmp_path):
+    db = store.SqlStore(f"sqlite:///{(tmp_path / 'app.db').as_posix()}")
     state = store.sample(TODAY)
-    store.save(state)
-    assert store.load() == state
+    db.save("u", state)
+    assert db.load("u") == state

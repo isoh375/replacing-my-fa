@@ -1,8 +1,14 @@
 # Replacing My FA
 
-A Streamlit app that does the core jobs of a Singapore financial adviser (FA) for one
-client: you fill in a fact-find, and it works out your protection gaps, projects your
-CPF, plans your investments, and tells you which government schemes apply to you.
+A web app that does the core jobs of a Singapore financial adviser (FA): you answer a
+fact-find, and it works out your goals and protection gaps, projects your CPF, plans
+your investments, reviews your spending, and tells you which government schemes apply
+to you. Each person signs in with Google and keeps their own plan.
+
+It comes in two front ends over one Python engine:
+
+- **A web app**: a FastAPI backend with a React frontend, for anyone to sign up and use.
+- **A Streamlit app**: the same pages, quicker to run and change, for analysis and demos.
 
 The name is a joke, but the point is serious. Most advisers in Singapore are paid by
 commission on the products they sell. This app has nothing to sell, shows how every
@@ -66,10 +72,7 @@ starts from your saved figures, and updates your existing goals without losing t
 progress you have tracked.
 
 The optional free-text answer is read with keyword and pattern matching, not a
-language model, so the app runs offline with no API key. Your data is saved to
-`data/my_plan.json` on your own computer, which git ignores. If you deploy the app
-publicly, set the environment variable `FA_NO_DISK=1` so nothing is written to the
-server and each visitor's data stays in their own session.
+language model, so the app runs offline with no API key.
 
 ## What it works out
 
@@ -83,24 +86,72 @@ server and each visitor's data stays in their own session.
 | CPF and retirement | This year's contributions, a year-by-year projection of all four accounts to 65, and an estimated CPF LIFE payout in today's dollars. |
 | Investment planning | A five-question risk profile, a three-fund model portfolio, 2,000 Monte Carlo paths towards your retirement target, and the monthly amount that gives a 3-in-4 chance of reaching it. |
 | Keeping you informed | Rules match you to schemes such as BTO flats, the Enhanced CPF Housing Grant, SRS and CPF top-ups, explain why in your own numbers, and pull the past month's headlines on each. |
-| The annual review | An ordered to-do list on the Overview page. |
+| The annual review | An ordered to-do list on the Home page. |
 
-## Run it
+## Run it on your own computer
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-streamlit run app.py
 ```
 
-Run the tests with `pytest`.
+Then start either front end. Both save to `data/app.db` (SQLite, ignored by git) and
+share it, so a plan made in one opens in the other.
+
+```bash
+uvicorn api.main:app --reload         # web app at http://localhost:8000, API docs at /docs
+streamlit run app.py                  # Streamlit app at http://localhost:8501
+```
+
+Without sign-in settings there is a single local user and no login screen. Run the
+tests with `pytest`.
+
+## Accounts, storage and privacy
+
+| Setting | Where | What it does |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | web app | Turns on Google sign-in. The API checks every request's Google ID token and saves the plan under that account. |
+| `[auth]` in `.streamlit/secrets.toml` | Streamlit app | Turns on Google sign-in with Streamlit's `st.login`. |
+| `DATABASE_URL` | both | A shared Postgres database (Supabase, Neon or any other). Without it, plans go to `data/app.db`. |
+| `FA_ENCRYPTION_KEY` | both | Encrypts each plan before it is written, so the database never holds anyone's finances in plain text. |
+| `FA_NO_DISK=1` | both | Keeps plans in memory only, for demos. |
+
+Templates are in `.env.example` and `.streamlit/secrets.toml.example`; to use a `.env`
+file locally, add `--env-file .env` to the `uvicorn` command. Each plan is
+one row keyed by the Google account's stable id, so users never see each other's
+data. Singapore's Personal Data Protection Act asks that personal data is kept only
+as long as needed and can be withdrawn, so every user can download their plan as JSON
+or delete it permanently from the Profile page.
+
+## Put it online
+
+1. **Database.** Create a free Supabase project and copy its connection string
+   (Project settings, Database, the "Transaction pooler" URI). Generate an encryption
+   key with
+   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+2. **Google sign-in.** In Google Cloud Console, create an OAuth client of type "Web
+   application". Add your web app's address as an authorised JavaScript origin, and
+   `https://<your-streamlit-app>.streamlit.app/oauth2callback` as a redirect URI.
+3. **Web app on Render.** Create a Blueprint from this repository; `render.yaml`
+   sets it up. Enter `GOOGLE_CLIENT_ID`, `DATABASE_URL` and `FA_ENCRYPTION_KEY` when
+   asked.
+4. **Streamlit app on Streamlit Community Cloud.** Deploy `app.py` from this
+   repository, and paste `.streamlit/secrets.toml.example`, filled in, as the app's
+   secrets. Use the same database and key as the web app so they share plans.
 
 ## How it is built
 
 ```
-app.py            Loads saved state, builds the plan, sets up navigation
-views/            One file per page; Streamlit and Plotly only
+api/
+  main.py         FastAPI routes: interview, profile, goals, spending, tracker, analysis
+  service.py      Turns a saved plan into the JSON each screen needs
+  auth.py         Checks Google ID tokens; one local user when sign-in is off
+web/              The browser app: React and Plotly as ES modules, no build step
+  js/app.js       Sign-in, the welcome gate, navigation
+  js/pages/       One file per page
+app.py            Streamlit: signs in, loads the user's plan, sets up navigation
+views/            Streamlit pages; Streamlit and Plotly only
 fa/
   constants.py    Every Singapore figure, with its source, in one place
   profile.py      The client fact-find as a dataclass
@@ -114,12 +165,14 @@ fa/
   discovery.py    The goal interview: questions and the rules that map answers to goals
   spending.py     Spending categories, the 50/30/20 check, cut-back what-ifs
   goals.py        Reads goals from text, costs them, assesses progress
-  store.py        Saved profile, goals and check-ins
-tests/            Checks against published figures and hand-worked cases
+  store.py        Each user's plan in SQLite or Postgres, optionally encrypted
+tests/            Checks against published figures, hand-worked cases, the API and storage
 ```
 
-The `fa` package has no Streamlit imports, so the calculations can be tested and
-reused without the interface.
+The `fa` package knows nothing about Streamlit or the web, so both front ends share
+every calculation, and the tests check it directly. The browser app loads React from
+a CDN as ES modules instead of using a bundler, so there is no JavaScript build step
+and the whole project runs from one `pip install`.
 
 ## Where the numbers come from
 

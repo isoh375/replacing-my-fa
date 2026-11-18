@@ -6,7 +6,8 @@ from datetime import date
 
 from fa import store
 from fa.invest import RISK_QUESTIONS
-from views.common import persist, plan, sgd, state, today
+from views.common import (auth_enabled, current_user, get_store, persist, plan, sgd, state,
+                          storage_note, today)
 
 s = state()
 d = s["profile"]
@@ -169,11 +170,7 @@ if st.session_state.pop("flash_profile", False):
     st.success("Profile saved. Every page now uses these figures.", icon=":material/check_circle:")
 
 st.subheader("Your data")
-if store.disk_enabled():
-    st.markdown("Your profile, goals and check-ins are saved in `data/my_plan.json` on "
-                "this computer. Nothing is sent anywhere.")
-else:
-    st.markdown("Your data lives only in this browser session. Download it to keep it.")
+st.markdown(storage_note())
 
 a, b, c = st.columns(3)
 a.download_button("Download my plan", json.dumps(s, indent=2), "my_plan.json", "application/json")
@@ -185,9 +182,13 @@ if uploaded and b.button("Restore this file"):
         st.rerun()
     except ValueError:
         b.error("That file is not a saved plan.")
-with c.popover("Start again"):
-    st.markdown("This removes your profile, goals and check-ins.")
+with c.popover("Delete my data" if auth_enabled() else "Start again"):
+    st.markdown("This permanently removes your profile, goals and check-ins"
+                + (" from your account and signs you out." if auth_enabled() else "."))
     if st.button("Delete everything", type="primary"):
+        get_store().delete(current_user())
+        if auth_enabled():
+            st.session_state.clear()
+            st.logout()
         st.session_state["state"] = store.empty()
-        persist()
         st.rerun()

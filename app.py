@@ -7,19 +7,36 @@ import streamlit as st
 from fa import goals as goal_engine
 from fa import plan as planner
 from fa import store
+from views.common import auth_enabled, current_user, get_store
+
+
+def gate(page: str, title: str, icon: str) -> None:
+    """Show only this page. It shares the home page's address, so finishing lands on Home."""
+    st.navigation([st.Page(page, title=title, icon=icon, default=True)], position="hidden").run()
+    st.stop()
+
 
 st.set_page_config(page_title="Replacing My FA", page_icon="🧾", layout="wide")
 
-if "state" not in st.session_state:
-    st.session_state["state"] = store.load()
+if auth_enabled() and not st.user.is_logged_in:
+    gate("views/login.py", "Sign in", ":material/login:")
+
+user = current_user()
+if st.session_state.get("user") != user:      # first run, or a different account
+    st.session_state["state"] = get_store().load(user)
+    st.session_state["user"] = user
 state = st.session_state["state"]
 
+if auth_enabled():
+    with st.sidebar:
+        st.caption(f"Signed in as {st.user.get('email', 'you')}")
+        if st.button("Sign out", icon=":material/logout:"):
+            st.session_state.clear()
+            st.logout()
+
 if not state["profile_confirmed"]:
-    # Nothing else opens until the user has told the app about themselves. The
-    # welcome page shares the home page's address, so finishing lands on Home.
-    st.navigation([st.Page("views/onboarding.py", title="Welcome", icon=":material/waving_hand:",
-                           default=True)], position="hidden").run()
-    st.stop()
+    # Nothing else opens until the user has told the app about themselves.
+    gate("views/onboarding.py", "Welcome", ":material/waving_hand:")
 
 # Rebuild everything from the saved state on each run, so every page agrees.
 profile = store.profile_of(state)
