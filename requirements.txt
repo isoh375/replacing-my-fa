@@ -1,0 +1,8 @@
+streamlit>=1.40
+# Pinned: Windows Smart App Control blocked the unsigned DLLs in pandas 3.1 and pyarrow 26.
+pandas==2.2.3
+pyarrow==18.1.0
+numpy<2.3
+plotly>=5.20
+feedparser>=6.0
+pytest>=8.0
