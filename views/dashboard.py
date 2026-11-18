@@ -1,10 +1,9 @@
 import streamlit as st
 
 from fa import goals as goal_engine
-from fa import store
+from fa import spending as sp
 from fa.plan import actions
-from views.common import (DISCLAIMER, assessments, bullet_chart, md, persist, plan, sgd,
-                          show, state, status_badge, today)
+from views.common import DISCLAIMER, assessments, bullet_chart, md, plan, sgd, show, status_badge
 
 pl = plan()
 p = pl.profile
@@ -12,31 +11,17 @@ items = assessments()
 
 st.title("Replacing My FA")
 
-if not items:
-    st.markdown(
-        "A financial adviser starts by asking what you want your money to do. So does "
-        "this app, except it shows its working and earns no commission."
-    )
-    a, b, c = st.columns(3)
-    with a.container(border=True):
-        st.markdown("**1. Answer a few questions**")
-        st.markdown("You don't need a list of goals. The app asks about your life, from "
-                    "your safety net to retirement, and works your goals out with you.")
-    with b.container(border=True):
-        st.markdown("**2. Learn what it takes**")
-        st.markdown("For each goal you see what you need to know, how much to put aside "
-                    "each month, where to keep it, and which schemes help.")
-    with c.container(border=True):
-        st.markdown("**3. Track your progress**")
-        st.markdown("Check in once a month with your balances. The app shows your net "
-                    "worth over time and whether each goal is on track.")
+if flash := st.session_state.pop("flash", None):
+    st.success(flash, icon=":material/check_circle:")
+    a, b, c, _ = st.columns([1, 1, 1, 2])
+    a.page_link("views/profile.py", label="Your profile", icon=":material/person:")
+    b.page_link("views/spending.py", label="Your spending", icon=":material/receipt_long:")
+    c.page_link("views/goals.py", label="Your goals", icon=":material/flag:")
 
-    left, right, _ = st.columns([1, 1, 2])
-    left.page_link("views/goals.py", label="Start the questions", icon=":material/flag:")
-    if right.button("Explore with a sample client"):
-        st.session_state["state"] = store.sample(today())
-        persist()
-        st.rerun()
+if not items:
+    st.markdown("You have no goals yet. Add some on the Goals page, or go through the "
+                "questions again there.")
+    st.page_link("views/goals.py", label="Go to Goals", icon=":material/flag:")
     st.caption(DISCLAIMER)
     st.stop()
 
@@ -82,6 +67,21 @@ for a in items:
             f"Add {sgd(a.shortfall)} a month to {a.goal.name}",
             f"It needs {sgd(a.required_monthly)} a month to be ready by {a.goal.year}. "
             + a.pace, "Your plan"))
+if sp.clean(p.spending):
+    b = sp.breakdown(p.spending, pl.take_home)
+    wants_share, wants_ok = b.checks["wants"]
+    if not wants_ok:
+        biggest = sp.CATEGORIES[sp.biggest_want(p.spending)].label.lower()
+        todo.append((
+            "Spend less on wants",
+            f"Wants take {wants_share:.0%} of your take-home pay against a guide of 30%. "
+            f"The biggest is {biggest}, at {sgd(p.spending[sp.biggest_want(p.spending)])} "
+            "a month.", "Spending"))
+else:
+    todo.append((
+        "Break your spending into categories",
+        f"You spend about {sgd(p.monthly_expenses)} a month. Splitting it into categories "
+        "shows where it goes and where you could spend less.", "Spending"))
 todo += [(x.title, x.detail, x.page) for x in actions(pl) if x.page != "Investing"]
 
 for i, (title, detail, page) in enumerate(todo, start=1):

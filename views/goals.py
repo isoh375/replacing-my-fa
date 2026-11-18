@@ -10,23 +10,17 @@ current = goals()
 
 st.title("Goals")
 
-if not st.session_state["state"]["profile_confirmed"]:
-    st.info("The figures below start from a sample profile. Fill in your own on the "
-            "Profile page so that costs and grants are worked out for you.",
-            icon=":material/person:")
-
-if not current and "interview" not in st.session_state:
-    interview.start()
-
 if "interview" in st.session_state:
-    if not current:
-        st.markdown("You don't need to know your goals yet. Answer a few questions about "
-                    "your life and the app will work them out with you.")
-    interview.run(p, current)
+    st.markdown("Your earlier answers are filled in. Change whatever has changed; your "
+                "goals are updated without losing the progress you've tracked.")
+    interview.run(current)
     st.stop()
 
 if flash := st.session_state.pop("flash", None):
     st.success(flash, icon=":material/check_circle:")
+    a, b, _ = st.columns([1, 1, 3])
+    a.page_link("views/roadmap.py", label="See your plan", icon=":material/map:")
+    b.page_link("views/profile.py", label="See your profile", icon=":material/person:")
 
 if st.button("Go through the questions again", icon=":material/quiz:"):
     interview.start()

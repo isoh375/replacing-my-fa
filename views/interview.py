@@ -1,16 +1,22 @@
-"""The guided goal interview shown on the Goals page. See fa/discovery.py."""
+"""The guided interview shown on the Goals page. The rules live in fa/discovery.py."""
 
 import streamlit as st
 
 from fa import discovery as d
-from fa.goals import ONE_ONLY
-from views.common import md, persist, save_goals, sgd, state, today
+from fa import store
+from fa.invest import RISK_QUESTIONS
+from fa.spending import CATEGORIES
+from views.common import md, persist, sgd, state, today
 
-REVIEW = len(d.LAYERS)
+REVIEW = len(d.STEPS)
 
 
 def start() -> None:
-    st.session_state["interview"] = {"step": 0, "answers": {}}
+    for key in [k for k in st.session_state if k.startswith("iv_")]:
+        del st.session_state[key]
+    s = state()
+    st.session_state["interview"] = {
+        "step": 0, "answers": d.initial_answers(s["profile"], s["profile_confirmed"])}
 
 
 def _finish() -> None:
@@ -27,49 +33,150 @@ def _summary(g) -> str:
     return f"{sgd(g.target)} by {g.year}"
 
 
-def run(p, current) -> None:
+def run(current) -> None:
     interview = st.session_state["interview"]
     answers, step = interview["answers"], interview["step"]
 
     def key(name):
-        """Widget key for an answer, restored from earlier answers when revisited."""
+        """Widget key for an answer. Answers are kept outside the widgets, because
+        Streamlit forgets the value of a widget that isn't on screen."""
         k = f"iv_{name}"
         if k not in st.session_state:
-            st.session_state[k] = answers.get(name, d.DEFAULTS[name])
+            st.session_state[k] = answers.get(name, d.DEFAULTS.get(name))
         return k
 
     def keep(name):
         answers[name] = st.session_state[f"iv_{name}"]
         return answers[name]
 
-    title = d.LAYERS[step][0] if step < REVIEW else "Your goals"
-    st.progress((step + 1) / (REVIEW + 1), text=f"Step {step + 1} of {REVIEW + 1}: {title}")
+    def money(container, label, name, step=100, help=None):
+        container.number_input(label, 0, 100_000_000, step=step, key=key(name),
+                               placeholder="0", help=help)
+        return keep(name)
 
+    def choice(label, options, name, labels=None, horizontal=False, container=st):
+        container.radio(label, options, key=key(name), horizontal=horizontal,
+                        format_func=(labels.get if isinstance(labels, dict) else labels)
+                        if labels else str)
+        return keep(name)
+
+    title = d.STEPS[step][0] if step < REVIEW else "Your goals"
+    st.progress((step + 1) / (REVIEW + 1), text=f"Step {step + 1} of {REVIEW + 1}: {title}")
     if step < REVIEW:
         st.subheader(title)
-        st.markdown(d.LAYERS[step][1])
+        st.markdown(d.STEPS[step][1])
 
     if step == 0:
-        st.radio("If your income stopped tomorrow, how long could your savings pay the bills?",
-                 range(len(d.RUNWAY)), format_func=lambda i: d.RUNWAY[i], key=key("runway"))
-        keep("runway")
+        st.number_input("How old are you?", 18, 70, step=1, key=key("age"),
+                        placeholder="Your age")
+        keep("age")
+        choice("Are you a Singapore citizen?", [True, False], "citizen",
+               lambda v: "Yes" if v else "No, a permanent resident or foreigner",
+               horizontal=True)
+        choice("Which describes you best?", list(d.SITUATIONS), "situation", d.SITUATIONS)
+        owns = choice("Do you own a home?", [False, True], "owns_property",
+                      lambda v: "Yes" if v else "No", horizontal=True)
+        if not owns:
+            choice("Have you bought a subsidised flat or had a housing grant before?",
+                   [True, False], "first_timer", lambda v: "No, never" if v else "Yes",
+                   horizontal=True)
+            st.caption("First-timers get the largest HDB grants.")
 
-        st.radio("Does anyone rely on your income, such as a child, a partner or a parent?",
-                 list(d.DEPENDANTS), format_func=d.DEPENDANTS.get, key=key("dependants"))
-        if keep("dependants") == "now":
+    elif step == 1:
+        partner = answers["situation"] == "partner"
+        st.markdown("**Income**")
+        a, b = st.columns(2)
+        money(a, "Monthly salary, before CPF ($)", "monthly_income")
+        money(b, "Yearly bonus ($)", "annual_bonus", 500, "Leave blank if you don't get one.")
+        if partner:
+            money(a, "Your partner's monthly salary ($)", "partner_income",
+                  help="Used for HDB income ceilings and grants.")
+
+        st.markdown("**Spending in a typical month**")
+        mode = choice("How would you like to give it?", ["breakdown", "total"], "spend_mode",
+                      {"breakdown": "By category, so I can see where I could spend less",
+                       "total": "Just the total"}, horizontal=True)
+        if mode == "total":
+            money(st, "Total monthly spending ($)", "monthly_expenses",
+                  help="Everything: rent, food, transport, subscriptions, allowance to family.")
+        else:
+            st.caption("Rough figures are fine; leave blank anything you don't spend on. "
+                       "Your bank app's spending summary is a good place to look.")
+            for kind, heading in (("need", "Needs"), ("want", "Wants")):
+                st.markdown(f"*{heading}*")
+                keys = [k for k, cat in CATEGORIES.items() if cat.kind == kind]
+                for row in range(0, len(keys), 4):
+                    for col, k in zip(st.columns(4), keys[row:row + 4]):
+                        money(col, f"{CATEGORIES[k].label} ($)", f"spend_{k}", 50,
+                              CATEGORIES[k].help)
+            total = sum(d.spending_answers(answers).values())
+            answers["monthly_expenses"] = total or None
+            st.markdown(md(f"**Total: {sgd(total)} a month**"))
+
+        st.markdown("**Savings and investments**")
+        a, b, c = st.columns(3)
+        money(a, "Cash savings ($)", "cash_savings", 1_000,
+              "Bank accounts, Singapore Savings Bonds and T-bills.")
+        money(b, "Investments ($)", "investments", 1_000,
+              "Shares, funds, ETFs and robo-advisers. Not CPF.")
+        money(c, "Invested each month now ($)", "monthly_investment", 50)
+
+        if answers["owns_property"]:
+            a, b = st.columns(2)
+            money(a, "Home loan still owed ($)", "home_loan", 10_000)
+            money(b, "CPF used for the loan each month ($)", "oa_housing_monthly")
+
+        st.markdown("**CPF**")
+        st.checkbox("I don't know my CPF balances. Estimate them from my age and salary.",
+                    key=key("cpf_estimate"))
+        if keep("cpf_estimate"):
+            if answers["age"] and answers["monthly_income"]:
+                e = d.estimate_cpf(answers["age"], answers["monthly_income"],
+                                   answers["annual_bonus"] or 0)
+                st.caption(md(f"Estimate: Ordinary {sgd(e['cpf_oa'])}, Special "
+                              f"{sgd(e['cpf_sa'])}, MediSave {sgd(e['cpf_ma'])}. Your real "
+                              "balances are in the CPF app; you can enter them later."))
+        else:
+            a, b, c = st.columns(3)
+            money(a, "Ordinary Account ($)", "cpf_oa", 1_000)
+            money(b, "Retirement Account ($)" if (answers["age"] or 0) >= 55
+                  else "Special Account ($)", "cpf_sa", 1_000)
+            money(c, "MediSave Account ($)", "cpf_ma", 1_000)
+            st.caption("Find these in the CPF app or at cpf.gov.sg after logging in with Singpass.")
+
+    elif step == 2:
+        cash, spend = answers["cash_savings"] or 0, answers["monthly_expenses"] or 0
+        if spend:
+            st.info(md(f"Your cash savings would pay your bills for about "
+                       f"{cash / spend:.1f} months if your income stopped."),
+                    icon=":material/savings:")
+
+        dependants = choice("Does anyone rely on your income, such as a child, a partner "
+                            "or a parent?", list(d.DEPENDANTS), "dependants", d.DEPENDANTS)
+        if dependants == "now":
             a, b = st.columns(2)
             a.number_input("How many people?", 1, 10, key=key("dependants_count"))
             b.number_input("For roughly how many more years?", 1, 40, key=key("support_years"))
             keep("dependants_count"), keep("support_years")
 
-        st.radio("Do you owe money on anything other than a home?",
-                 list(d.DEBT), format_func=d.DEBT.get, key=key("debt"))
-        if keep("debt") != "none":
+        st.markdown("**Insurance you already have**")
+        a, b = st.columns(2)
+        money(a, "Cover if you die or are permanently disabled ($)", "cover_death", 10_000,
+              "Add up term, whole life and group policies from work. Leave blank if none.")
+        money(b, "Cover for critical illness ($)", "cover_ci", 10_000,
+              "The lump sum paid if you are diagnosed with, for example, cancer.")
+        choice("Do you have an Integrated Shield Plan on top of MediShield Life?",
+               [False, True], "has_shield_plan",
+               lambda v: "Yes" if v else "No, or I'm not sure", horizontal=True)
+
+        debt = choice("Do you owe money on anything other than a home?",
+                      list(d.DEBT), "debt", d.DEBT)
+        if debt != "none":
             st.number_input("About how much in total ($)?", 0, 1_000_000, step=1_000,
                             key=key("debt_amount"))
             keep("debt_amount")
 
-    elif step == 1:
+    elif step == 3:
         st.pills("Which of these do you expect in the next five years? Pick any that apply.",
                  list(d.EVENTS), format_func=d.EVENTS.get, selection_mode="multi",
                  key=key("events"))
@@ -104,21 +211,25 @@ def run(p, current) -> None:
             c.number_input("Rough cost ($)", 0, 1_000_000, step=1_000, key=key("purchase_amount"))
             keep("purchase_name"), keep("purchase_years"), keep("purchase_amount")
 
-    elif step == 2:
+    elif step == 4:
+        age = answers["age"]
         k = key("retire_age")
-        st.session_state[k] = max(p.age + 1, st.session_state[k])
-        st.slider("At what age would you like working to become a choice?",
-                  p.age + 1, 75, key=k)
+        st.session_state[k] = min(75, max(age + 1, st.session_state[k]))
+        st.slider("At what age would you like working to become a choice?", age + 1, 75, key=k)
         keep("retire_age")
         st.radio("What kind of life would you want then?", list(d.LIFESTYLES),
-                 captions=[f"About {sgd(v)} a month in today's money".replace("$", "\\$")
+                 captions=[md(f"About {sgd(v)} a month in today's money")
                            for v in d.LIFESTYLES.values()],
                  key=key("lifestyle"), horizontal=True)
         keep("lifestyle")
-        st.caption("These three levels are starting points; you can set an exact figure "
-                   "afterwards. Rent or a mortgage still running in retirement would add to them.")
+        st.caption("These are starting points; you can set an exact figure afterwards.")
 
-    elif step == 3:
+        st.markdown("**How you handle risk**")
+        for i, (question, options) in enumerate(RISK_QUESTIONS):
+            choice(question, [1, 2, 3, 4], f"risk_{i}",
+                   lambda v, options=options: options[v - 1], horizontal=True)
+
+    elif step == 5:
         st.toggle("Once everything above is covered, I want spare money to keep growing",
                   key=key("wealth"))
         keep("wealth")
@@ -129,19 +240,25 @@ def run(p, current) -> None:
         keep("extra_text")
 
     else:
-        have = {g.kind for g in current}
-        drafts = [g for g in d.goals_from_answers(answers, p, today())
-                  if not (g.kind in ONE_ONLY | {"home"} and g.kind in have)]
+        p = d.profile_from_answers(answers, state()["profile"])
+        drafts = d.goals_from_answers(answers, p, today())
+
         st.subheader("Here is what I heard")
-        if not drafts:
-            st.markdown("Nothing new to add: your existing goals already cover these answers.")
-        else:
-            st.markdown("These are in the order they should be funded. Untick any you "
-                        "don't want. The amounts are first estimates you can change afterwards.")
+        with st.container(border=True):
+            st.markdown("**About you**, saved to your Profile page")
+            a, b, c, e = st.columns(4)
+            a.metric("Monthly salary", sgd(p.monthly_income))
+            b.metric("Monthly spending", sgd(p.monthly_expenses))
+            c.metric("Cash and investments", sgd(p.liquid_assets))
+            e.metric("CPF", sgd(p.cpf_total))
+
+        st.markdown("**Your goals**, in the order they should be funded. Untick any you "
+                    "don't want. The amounts are first estimates you can change afterwards.")
         chosen = []
         for i, g in enumerate(drafts):
             with st.container(border=True):
-                if st.checkbox(f"**{g.name}**: {md(_summary(g))}", True, key=f"iv_pick_{i}"):
+                note = " (updates your existing goal)" if d.replaces(g, current) else ""
+                if st.checkbox(f"**{g.name}**: {md(_summary(g))}{note}", True, key=f"iv_pick_{i}"):
                     chosen.append(g)
                 st.caption(md(g.details["why"]))
 
@@ -151,17 +268,34 @@ def run(p, current) -> None:
         st.rerun()
     if step < REVIEW:
         if forward.button("Next" if step < REVIEW - 1 else "See my goals", type="primary"):
-            interview["step"] += 1
-            st.rerun()
-    elif forward.button("Add these goals" if drafts else "Done", type="primary"):
-        d.apply_to_profile(answers, state()["profile"])
-        save_goals(current + chosen)
+            if gaps := d.missing(step, answers):
+                st.error("Please fill in " + " and ".join(gaps) + " to carry on.")
+            else:
+                interview["step"] += 1
+                st.rerun()
+    elif forward.button("Save my plan", type="primary"):
+        s = state()
+        first_time = not s["profile_confirmed"]
+        d.apply_to_profile(answers, s["profile"])
+        s["profile_confirmed"] = True
+        s["profile_updated"] = today().isoformat()
+        goals, added, updated = d.merge(current, chosen)
+        store.set_goals(s, goals)
+        # The balances just given double as this month's check-in on the Tracker.
+        store.record_snapshot(s, today())
         persist()
-        if chosen:
+        if first_time:
             st.session_state["flash"] = (
-                f"Added {len(chosen)} goals. Next, open Your plan to see what each one takes.")
+                "Your plan is ready. Everything you entered is on the Profile, Spending "
+                "and Goals pages, where you can change it at any time.")
+        else:
+            plural = lambda n, word: f"{n} {word}" + ("" if n == 1 else "s")
+            parts = [f"added {plural(added, 'goal')}" if added else "",
+                     f"updated {plural(updated, 'goal')}" if updated else "",
+                     "saved your profile"]
+            st.session_state["flash"] = ", ".join(x for x in parts if x).capitalize() + "."
         _finish()
         st.rerun()
-    if current and cancel.button("Cancel"):
+    if (current or state()["profile_confirmed"]) and cancel.button("Cancel"):
         _finish()
         st.rerun()

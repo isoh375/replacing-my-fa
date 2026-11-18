@@ -24,7 +24,7 @@ def disk_enabled() -> bool:
 
 def empty() -> dict:
     return {"profile": asdict(ClientProfile()), "profile_confirmed": False,
-            "goals": [], "snapshots": []}
+            "profile_updated": None, "goals": [], "snapshots": []}
 
 
 def load() -> dict:
@@ -80,8 +80,12 @@ def record_snapshot(state: dict, when: date) -> None:
 
 def sample(today: date) -> dict:
     """A couple saving for a flat, with six months of history, for demonstration."""
+    spending = {"housing": 300, "groceries": 400, "transport": 250, "phone": 45,
+                "insurance": 150, "family": 400, "dining": 650, "shopping": 350,
+                "entertainment": 180, "subscriptions": 70, "travel": 200}
     p = ClientProfile(age=28, married=True, partner_income=4_000, monthly_income=4_800,
-                      annual_bonus=4_800, monthly_expenses=2_600, cash_savings=24_000,
+                      annual_bonus=4_800, monthly_expenses=sum(spending.values()),
+                      spending=spending, cash_savings=24_000,
                       investments=12_000, cpf_oa=38_000, cpf_sa=11_000, cpf_ma=14_000,
                       monthly_investment=500)
     state = {**empty(), "profile": asdict(p), "profile_confirmed": True}

@@ -13,47 +13,57 @@ figure is worked out, and puts a dollar figure on what adviser fees cost over a 
 
 ## How you use it
 
-1. **Answer a few questions.** The Goals page interviews you about your life and works
-   your goals out from the answers. You are never asked to list goals cold. See the
-   framework below.
+1. **Answer a few questions first.** Before any page opens, a short interview asks
+   about you, your money and your life, and works your goals out from the answers.
+   You are never asked to list goals cold, and you never have to visit several pages
+   to fill things in. Afterwards everything you entered can be viewed and changed on
+   the Profile, Spending and Goals pages, and your balances become your first
+   check-in on the Tracker. See the framework below.
 2. **Learn what it takes.** Your plan explains each goal: what you need to know, how
    much to put aside each month, where to keep the money given how soon you need it,
    and which schemes help. It also tells you whether you can afford all your goals at
    once, and which to fund first if not.
-3. **Track your progress.** The Tracker takes a monthly check-in of your balances and
+3. **See where your money goes.** The Spending page splits your monthly spending into
+   needs and wants, checks it against the 50/30/20 rule, and lets you try spending
+   less on each want to see what it frees up for your goals and your retirement.
+4. **Track your progress.** The Tracker takes a monthly check-in of your balances and
    shows your net worth over time and how each goal is keeping pace.
 
-The home page offers a sample client with six months of history if you want to look
-around first.
+The welcome screen also offers a sample client with six months of history, for
+looking around without entering anything.
 
 ## The goal interview framework
 
 Most people cannot name their financial goals when asked directly, which is why a
-good adviser asks about their life instead. The interview follows the financial
-planning pyramid from the base up. Each layer is only worth building once the one
-below it holds, so the order of the questions is also the order in which goals
-should be funded.
+good adviser asks about their life instead. The interview starts with a fact-find of
+where you stand, then follows the financial planning pyramid from the base up. Each
+layer is only worth building once the one below it holds, so the order of the
+questions is also the order in which goals should be funded.
 
-| Layer | What it asks | Goals it can produce |
+| Layer | What it asks | What it produces |
 |---|---|---|
-| 1. Safety net | How long your savings would last without income; whether anyone relies on you; whether you owe money | Emergency fund, protection, clearing debt |
+| Where you stand | Age, citizenship, partner, home ownership; income, spending, savings, investments and CPF | Your profile. CPF balances can be estimated from age and salary if you don't know them. |
+| 1. Safety net | Whether anyone relies on you; insurance you already have; whether you owe money. Your cash is compared with your spending. | Emergency fund, protection, clearing debt |
 | 2. Next five years | Which life events you expect, when, and roughly what they cost | Wedding, home, children's education, a big purchase |
-| 3. Later life | The age you want work to be optional, and the lifestyle you want then | Retirement |
+| 3. Later life | The age you want work to be optional, the lifestyle you want then, and five questions on how you handle investment risk | Retirement, and your risk profile |
 | 4. Extras | Whether spare money should keep growing; anything else, in your own words | Growing wealth, anything not yet covered |
 
 Three rules shape the questions:
 
-- **Ask about life, not finance.** "If your income stopped tomorrow, how long could
-  your savings pay the bills?" in place of "do you have an emergency fund?".
-- **Offer answers.** Every question has a few choices or a slider with a starting
-  value, so nobody faces a blank box. Only the last question is free text, and it
-  is optional.
-- **Fixed rules, shown working.** Each answer maps to a goal by a rule in
+- **Ask about life, not finance.** "Does anyone rely on your income?" in place of
+  "how much life insurance do you need?". The app works out the finance.
+- **Offer answers.** Every life question has a few choices or a slider with a
+  starting value, so nobody faces a blank box. Money figures start blank, so nobody
+  keeps an example figure by accident; only age, salary, spending and cash are
+  required. The last question is free text, and it is optional.
+- **Fixed rules, shown working.** Each answer maps to the profile or a goal by a rule in
   `fa/discovery.py`. The same answers always give the same plan, and every goal
   shows the answer it came from.
 
 The interview ends with a review of what it heard, in funding order, where you can
-drop any goal before it is added. You can run it again whenever life changes.
+drop any goal before it is added. You can run it again whenever life changes: it
+starts from your saved figures, and updates your existing goals without losing the
+progress you have tracked.
 
 The optional free-text answer is read with keyword and pattern matching, not a
 language model, so the app runs offline with no API key. Your data is saved to
@@ -66,7 +76,8 @@ server and each visitor's data stays in their own session.
 | An adviser's job | What the app does |
 |---|---|
 | Goal setting | Nine kinds of goal: emergency fund, home, retirement, wedding, children's education, clearing debt, protection, a big purchase, and growing wealth. Each is costed in today's dollars. |
-| Fact-find | A Profile page covering income, spending, savings, CPF, debts, cover and attitude to risk. |
+| Spending review | Fourteen categories, each a need or a want. Take-home pay is checked against the 50/30/20 rule (from *All Your Worth* by Elizabeth Warren and Amelia Warren Tyagi), high insurance and housing costs are flagged against the MoneySense and HDB benchmarks, and each want comes with a Singapore-specific tip. |
+| Fact-find | Collected in the interview and shown on the Profile page: income, spending, savings, CPF, debts, cover and attitude to risk. |
 | Review | Monthly check-ins, net worth history and a status for every goal. |
 | Financial needs analysis | Emergency fund, death and disability cover, and critical illness cover against the MoneySense guidelines. Death cover is shown two ways: the 9x-income rule of thumb, and a figure built from your own debts and dependants. |
 | CPF and retirement | This year's contributions, a year-by-year projection of all four accounts to 65, and an estimated CPF LIFE payout in today's dollars. |
@@ -101,6 +112,7 @@ fa/
   news.py         Headlines from the Google News RSS feed
   plan.py         Combines the engines into a plan and a to-do list
   discovery.py    The goal interview: questions and the rules that map answers to goals
+  spending.py     Spending categories, the 50/30/20 check, cut-back what-ifs
   goals.py        Reads goals from text, costs them, assesses progress
   store.py        Saved profile, goals and check-ins
 tests/            Checks against published figures and hand-worked cases
@@ -126,6 +138,8 @@ All figures were checked on 10 November 2026 and live in `fa/constants.py`.
 
 ## Limits
 
+- The 50/30/20 rule is a rule of thumb. High rent or supporting parents can push
+  needs above 50% for good reasons, and the page says so.
 - The free-text answer is keyword based. It handles plain statements well and will
   miss unusual phrasing; every goal can also be added from a list and edited.
 - Default goal costs, such as a $450,000 flat or a $40,000 wedding, and the three

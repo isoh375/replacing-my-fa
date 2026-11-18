@@ -2,21 +2,104 @@ import json
 
 import streamlit as st
 
+from datetime import date
+
 from fa import store
 from fa.invest import RISK_QUESTIONS
-from views.common import persist, state, today
+from views.common import persist, plan, sgd, state, today
 
 s = state()
 d = s["profile"]
+pl = plan()
+p = pl.profile
+
+
+def section(title: str, items: list) -> None:
+    """A bordered card of figures, four to a row. Items are (label, value[, help])."""
+    with st.container(border=True):
+        st.markdown(f"**{title}**")
+        for row in range(0, len(items), 4):
+            for col, item in zip(st.columns(4), items[row:row + 4]):
+                label, value, help_text = item[0], item[1], item[2] if len(item) > 2 else None
+                if value[:1].isdigit() or value[:1] == "$":
+                    col.metric(label, value, help=help_text)
+                else:   # words are shown smaller than figures so they aren't cut off
+                    col.caption(label, help=help_text)
+                    col.markdown(f"<div style='font-size:1.3rem;font-weight:600;"
+                                 f"line-height:1.3'>{value}</div>", unsafe_allow_html=True)
+
 
 st.title("Profile")
 st.markdown("The fact-find an adviser would take. Every figure in the app is worked out "
             "from these answers.")
 
-with st.form("profile"):
+if s["profile_confirmed"]:
+    if s.get("profile_updated"):
+        updated = date.fromisoformat(s["profile_updated"])
+        st.caption(f"Last updated {updated:%d %b %Y}.")
+
+    home = ("Own a home" if p.owns_property
+            else "First-time buyer" if p.first_timer else "Not a first-timer")
+    section("About you", [
+        ("Age", str(p.age)),
+        ("Citizenship", "Singapore citizen" if p.citizen else "Not a citizen"),
+        ("Situation", "With a partner" if p.married else "Single"),
+        ("Home", home),
+        ("People relying on you", str(p.dependants),
+         f"For about {p.years_of_support} more years." if p.dependants else None),
+    ])
+
+    left_over = pl.take_home - p.monthly_expenses
+    income = [("Monthly salary", sgd(p.monthly_income))]
+    if p.married:
+        income.append(("Partner's salary", sgd(p.partner_income)))
+    income += [
+        ("Yearly bonus", sgd(p.annual_bonus)),
+        ("Take-home after CPF", sgd(pl.take_home), "Monthly salary less your CPF contribution."),
+        ("Monthly spending", sgd(p.monthly_expenses)),
+        ("Left over each month", sgd(left_over)),
+    ]
+    section("Income and spending", income)
+    st.page_link("views/spending.py", label="See where your spending goes",
+                 icon=":material/receipt_long:")
+
+    section("What you own and owe", [
+        ("Cash savings", sgd(p.cash_savings)),
+        ("Investments", sgd(p.investments)),
+        ("CPF Ordinary", sgd(p.cpf_oa)),
+        ("CPF Retirement" if p.age >= 55 else "CPF Special", sgd(p.cpf_sa)),
+        ("CPF MediSave", sgd(p.cpf_ma)),
+        ("Loans", sgd(p.debts)),
+        ("Net worth", sgd(pl.net_worth), "Everything above, CPF included, less loans."),
+    ])
+
+    section("Insurance", [
+        ("Death and disability cover", sgd(p.cover_death)),
+        ("Critical illness cover", sgd(p.cover_ci)),
+        ("Hospital cover", "Integrated Shield" if p.has_shield_plan else "MediShield Life only"),
+    ])
+
+    section("Investing and retirement", [
+        ("Risk profile", pl.risk_label),
+        ("Equities in your portfolio", f"{pl.equity_share:.0%}",
+         "Set by your risk answers and how long until you need the money."),
+        ("Invested each month", sgd(p.monthly_investment)),
+        ("Retire at", str(p.retire_age)),
+        ("Monthly income wanted", sgd(p.retirement_income), "In today's dollars."),
+    ])
+
+    st.caption("To change your answers, edit the details below, or go through the "
+               "questions again on the Goals page.")
+else:
+    st.info("Your profile fills itself in as you answer the questions on the Goals page.",
+            icon=":material/quiz:")
+    st.page_link("views/goals.py", label="Answer the questions", icon=":material/quiz:")
+
+edit_label = "Edit your details" if s["profile_confirmed"] else "Or fill it in directly"
+with st.expander(edit_label), st.form("profile"):
     st.subheader("About you")
     a, b, c = st.columns(3)
-    age = a.number_input("Age", 21, 60, int(d["age"]))
+    age = a.number_input("Age", 18, 70, int(d["age"]))
     dependants = b.number_input("People who depend on your income", 0, 10, int(d["dependants"]))
     years_of_support = c.number_input("Years they would need support", 0, 40,
                                       int(d["years_of_support"]))
@@ -33,7 +116,12 @@ with st.form("profile"):
                                     int(d["partner_income"]), 100,
                                     help="Only used if you are married or buying with a partner.")
     annual_bonus = c.number_input("Yearly bonus ($)", 0, 500_000, int(d["annual_bonus"]), 500)
-    monthly_expenses = e.number_input("Monthly spending ($)", 0, 50_000, int(d["monthly_expenses"]), 100)
+    has_breakdown = bool(d.get("spending"))
+    monthly_expenses = e.number_input(
+        "Monthly spending ($)", 0, 50_000, int(d["monthly_expenses"]), 100,
+        disabled=has_breakdown,
+        help="Added up from your categories. Change them on the Spending page."
+        if has_breakdown else None)
 
     st.subheader("Savings, CPF and debts")
     a, b, c, e = st.columns(4)
@@ -72,6 +160,7 @@ with st.form("profile"):
             cover_death=cover_death, cover_ci=cover_ci, has_shield_plan=has_shield,
             risk_answers=answers)
         s["profile_confirmed"] = True
+        s["profile_updated"] = today().isoformat()
         persist()
         st.session_state["flash_profile"] = True
         st.rerun()

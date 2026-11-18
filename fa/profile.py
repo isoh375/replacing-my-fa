@@ -19,6 +19,7 @@ class ClientProfile:
     partner_income: float = 0
     annual_bonus: float = 4_500
     monthly_expenses: float = 2_200
+    spending: dict = field(default_factory=dict)   # category -> monthly amount; see fa/spending.py
 
     # What you have
     cash_savings: float = 18_000
