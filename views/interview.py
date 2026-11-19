@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from fa import cpf
 from fa import discovery as d
 from fa import store
 from fa.invest import RISK_QUESTIONS
@@ -74,6 +75,11 @@ def run(current) -> None:
                lambda v: "Yes" if v else "No, a permanent resident or foreigner",
                horizontal=True)
         choice("Which describes you best?", list(d.SITUATIONS), "situation", d.SITUATIONS)
+        st.radio("Which stage of life are you in?", list(d.STAGES), index=None,
+                 format_func=lambda k: d.STAGES[k].label,
+                 captions=[s.hint for s in d.STAGES.values()], key=key("life_stage"),
+                 help="This shapes which goals the app suggests and what it tells you to focus on.")
+        keep("life_stage")
         owns = choice("Do you own a home?", [False, True], "owns_property",
                       lambda v: "Yes" if v else "No", horizontal=True)
         if not owns:
@@ -85,12 +91,22 @@ def run(current) -> None:
     elif step == 1:
         partner = answers["situation"] == "partner"
         st.markdown("**Income**")
+        net = choice("How would you like to give your salary?", list(d.SALARY_BASES),
+                     "salary_basis", d.SALARY_BASES, horizontal=True) == "net"
         a, b = st.columns(2)
-        money(a, "Monthly salary, before CPF ($)", "monthly_income")
+        money(a, "Monthly take-home pay, after CPF ($)" if net else "Monthly salary, before CPF ($)",
+              "monthly_income",
+              help="What lands in your bank each month, without the bonus. The app works out "
+                   "the salary before CPF." if net else "The gross figure on your payslip.")
         money(b, "Yearly bonus ($)", "annual_bonus", 500, "Leave blank if you don't get one.")
         if partner:
-            money(a, "Your partner's monthly salary ($)", "partner_income",
+            money(a, "Your partner's monthly take-home pay ($)" if net
+                  else "Your partner's monthly salary, before CPF ($)", "partner_income",
                   help="Used for HDB income ceilings and grants.")
+        if net and answers["monthly_income"] and answers["age"]:
+            st.caption(md(f"That is a salary of about "
+                          f"{sgd(cpf.gross_from_take_home(answers['age'], answers['monthly_income']))} "
+                          "a month before CPF."))
 
         st.markdown("**Spending in a typical month**")
         mode = choice("How would you like to give it?", ["breakdown", "total"], "spend_mode",
@@ -131,8 +147,9 @@ def run(current) -> None:
                     key=key("cpf_estimate"))
         if keep("cpf_estimate"):
             if answers["age"] and answers["monthly_income"]:
-                e = d.estimate_cpf(answers["age"], answers["monthly_income"],
-                                   answers["annual_bonus"] or 0)
+                gross = (cpf.gross_from_take_home(answers["age"], answers["monthly_income"])
+                         if answers["salary_basis"] == "net" else answers["monthly_income"])
+                e = d.estimate_cpf(answers["age"], gross, answers["annual_bonus"] or 0)
                 st.caption(md(f"Estimate: Ordinary {sgd(e['cpf_oa'])}, Special "
                               f"{sgd(e['cpf_sa'])}, MediSave {sgd(e['cpf_ma'])}. Your real "
                               "balances are in the CPF app; you can enter them later."))
@@ -181,6 +198,9 @@ def run(current) -> None:
                  list(d.EVENTS), format_func=d.EVENTS.get, selection_mode="multi",
                  key=key("events"))
         events = keep("events")
+        if (stage := d.STAGES.get(answers["life_stage"])) and stage.events:
+            st.caption(f"People who are {stage.label.lower()} often plan for: "
+                       + ", ".join(d.EVENTS[k].lower() for k in stage.events) + ".")
         if not events:
             st.caption("Nothing planned is a fine answer. Carry on to the next step.")
         if "wedding" in events:
@@ -244,10 +264,13 @@ def run(current) -> None:
         drafts = d.goals_from_answers(answers, p, today())
 
         st.subheader("Here is what I heard")
+        if stage := d.STAGES.get(p.life_stage):
+            st.info(f"**{stage.label}.** {stage.focus}", icon=":material/timeline:")
         with st.container(border=True):
             st.markdown("**About you**, saved to your Profile page")
             a, b, c, e = st.columns(4)
-            a.metric("Monthly salary", sgd(p.monthly_income))
+            a.metric("Monthly salary, before CPF", sgd(p.monthly_income),
+                     help=md(f"About {sgd(cpf.take_home(p.age, p.monthly_income))} a month after CPF."))
             b.metric("Monthly spending", sgd(p.monthly_expenses))
             c.metric("Cash and investments", sgd(p.liquid_assets))
             e.metric("CPF", sgd(p.cpf_total))

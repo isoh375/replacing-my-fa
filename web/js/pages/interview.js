@@ -57,10 +57,10 @@ export function Interview({ first, onDone, onCancel }) {
 
   useEffect(() => {
     if (!a || !a.cpf_estimate || !a.age || !a.monthly_income) { setEstimate(null); return; }
-    const q = `age=${a.age}&monthly_income=${a.monthly_income}&annual_bonus=${a.annual_bonus || 0}`;
+    const q = `age=${a.age}&monthly_income=${a.monthly_income}&annual_bonus=${a.annual_bonus || 0}&salary_basis=${a.salary_basis}`;
     const t = setTimeout(() => api(`/interview/cpf-estimate?${q}`).then(setEstimate, () => {}), 300);
     return () => clearTimeout(t);
-  }, [a && a.cpf_estimate, a && a.age, a && a.monthly_income, a && a.annual_bonus]);
+  }, [a && a.cpf_estimate, a && a.age, a && a.monthly_income, a && a.annual_bonus, a && a.salary_basis]);
 
   if (error) return html`<${Failed} error=${error} />`;
   if (!setup || !a) return html`<${Loading} what="the questions" />`;
@@ -103,6 +103,8 @@ export function Interview({ first, onDone, onCancel }) {
 
   const title = step < REVIEW ? steps[step].title : "Your goals";
   const partner = a.situation === "partner";
+  const net = a.salary_basis === "net";
+  const stage = setup.stages.find((st) => st.key === a.life_stage);
 
   return html`<div>
     <p class="muted">Step ${step + 1} of ${REVIEW + 1}: ${title}</p>
@@ -118,6 +120,9 @@ export function Interview({ first, onDone, onCancel }) {
         options=${yesNo("Yes", "No, a permanent resident or foreigner")} />
       <${Choice} legend="Which describes you best?" value=${a.situation} onChange=${set("situation")}
         stacked options=${Object.entries(setup.situations)} />
+      <${Choice} legend="Which stage of life are you in? *" value=${a.life_stage} onChange=${set("life_stage")}
+        stacked options=${setup.stages.map((st) => [st.key, st.label, st.hint])} />
+      <small class="muted">This shapes which goals the app suggests and what it tells you to focus on.</small>
       <${Choice} legend="Do you own a home?" value=${a.owns_property} onChange=${set("owns_property")}
         options=${yesNo()} />
       ${!a.owns_property && html`<${Choice}
@@ -129,10 +134,15 @@ export function Interview({ first, onDone, onCancel }) {
     ${step === 1 && html`<div class="stack">
       <div class="card stack"><h3>Income</h3>
         <div class="grid cols-2">
-          <${Money} label="Monthly salary, before CPF" required value=${a.monthly_income} onChange=${set("monthly_income")} />
+          <${Choice} legend="How would you like to give your salary?" value=${a.salary_basis}
+            onChange=${set("salary_basis")} options=${Object.entries(setup.salary_bases)} />
+          <span></span>
+          <${Money} label=${net ? "Monthly take-home pay, after CPF" : "Monthly salary, before CPF"} required
+            value=${a.monthly_income} onChange=${set("monthly_income")}
+            help=${net ? "What lands in your bank each month, without the bonus. The app works out the salary before CPF." : "The gross figure on your payslip."} />
           <${Money} label="Yearly bonus" step=${500} value=${a.annual_bonus} onChange=${set("annual_bonus")}
             help="Leave blank if you don't get one." />
-          ${partner && html`<${Money} label="Your partner's monthly salary" value=${a.partner_income}
+          ${partner && html`<${Money} label=${net ? "Your partner's monthly take-home pay" : "Your partner's monthly salary, before CPF"} value=${a.partner_income}
             onChange=${set("partner_income")} help="Used for HDB income ceilings and grants." />`}
         </div>
       </div>
@@ -215,6 +225,7 @@ export function Interview({ first, onDone, onCancel }) {
           <input type="checkbox" checked=${a.events.includes(k)} onChange=${(e) => set("events")(
             e.target.checked ? [...a.events, k] : a.events.filter((x) => x !== k))} />${label}</label>`)}
         </div></fieldset>
+      ${stage && stage.events.length > 0 && html`<p class="muted">People who are ${stage.label.toLowerCase()} often plan for: ${stage.events.map((k) => setup.events[k].toLowerCase()).join(", ")}.</p>`}
       ${!a.events.length && html`<p class="muted">Nothing planned is a fine answer. Carry on to the next step.</p>`}
       ${a.events.includes("wedding") && html`<div class="grid cols-2">
         <${NumberField} label="Getting married: in how many years?" min=${1} max=${5} value=${a.wedding_years} onChange=${set("wedding_years")} />
@@ -261,9 +272,11 @@ export function Interview({ first, onDone, onCancel }) {
 
     ${step === REVIEW && review && html`<div class="stack">
       <h2>Here is what I heard</h2>
+      ${review.stage && html`<${Notice}><strong>${review.stage.label}.</strong> ${review.stage.focus}<//>`}
       <div class="card"><p><strong>About you</strong>, saved to your Profile page</p>
         <div class="grid cols-4">
-          <${Metric} label="Monthly salary" value=${sgd(review.profile.monthly_income)} />
+          <${Metric} label="Monthly salary, before CPF" value=${sgd(review.profile.monthly_income)}
+            help=${`About ${sgd(review.profile.take_home)} a month after CPF.`} />
           <${Metric} label="Monthly spending" value=${sgd(review.profile.monthly_expenses)} />
           <${Metric} label="Cash and investments" value=${sgd(review.profile.liquid_assets)} />
           <${Metric} label="CPF" value=${sgd(review.profile.cpf_total)} />

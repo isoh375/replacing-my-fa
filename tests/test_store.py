@@ -14,17 +14,17 @@ def db(tmp_path, monkeypatch):
 
 
 def test_new_user_gets_an_empty_plan(db):
-    assert db().load("google:1") == store.empty()
+    assert db().load("user:1") == store.empty()
 
 
 def test_plans_are_kept_apart_per_user(db):
     s = db()
     alice, bob = store.sample(date(2026, 11, 1)), store.empty()
     bob["profile"]["age"] = 50
-    s.save("google:alice", alice)
-    s.save("google:bob", bob)
-    assert s.load("google:alice")["goals"] == alice["goals"]
-    assert s.load("google:bob")["profile"]["age"] == 50
+    s.save("user:alice", alice)
+    s.save("user:bob", bob)
+    assert s.load("user:alice")["goals"] == alice["goals"]
+    assert s.load("user:bob")["profile"]["age"] == 50
 
 
 def test_saving_again_replaces_the_plan(db):
@@ -38,9 +38,9 @@ def test_saving_again_replaces_the_plan(db):
 
 def test_delete_removes_a_signed_in_users_plan(db):
     s = db()
-    s.save("google:1", store.sample(date(2026, 11, 1)))
-    s.delete("google:1")
-    assert s.load("google:1") == store.empty()
+    s.save("user:1", store.sample(date(2026, 11, 1)))
+    s.delete("user:1")
+    assert s.load("user:1") == store.empty()
 
 
 def test_old_single_user_file_is_imported_once(db):

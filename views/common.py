@@ -5,7 +5,7 @@ from datetime import date
 import plotly.graph_objects as go
 import streamlit as st
 
-from fa import store
+from fa import accounts, store
 from fa.goals import Assessment, Goal
 from fa.plan import Plan
 
@@ -35,18 +35,30 @@ def get_store():
 
 
 def auth_enabled() -> bool:
-    """Sign-in is on when .streamlit/secrets.toml (or the host's secrets) has an [auth] section."""
+    """Accounts are on with FA_ACCOUNTS=1, in the environment or in .streamlit/secrets.toml."""
     try:
-        return "auth" in st.secrets
+        if "FA_ACCOUNTS" in st.secrets:
+            return str(st.secrets["FA_ACCOUNTS"]).strip().lower() in ("1", "true", "yes", "on")
     except Exception:       # no secrets file at all
-        return False
+        pass
+    return accounts.enabled()
+
+
+def signed_in() -> dict | None:
+    """{"id": ..., "email": ...} for whoever signed in during this browser session."""
+    return st.session_state.get("account")
 
 
 def current_user() -> str:
-    """The id plans are saved under: the Google account, or the one local user."""
+    """The id plans are saved under: the signed-in account, or the one local user."""
     if not auth_enabled():
         return store.LOCAL_USER
-    return "google:" + str(st.user.get("sub") or st.user.get("email"))
+    return signed_in()["id"]
+
+
+def sign_out() -> None:
+    st.session_state.clear()
+    st.rerun()
 
 
 def storage_note() -> str:

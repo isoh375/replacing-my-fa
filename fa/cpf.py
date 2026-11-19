@@ -25,6 +25,24 @@ def _band(table, age):
     return table[-1][1:]
 
 
+def employee_rate(age: int) -> float:
+    return _band(c.CONTRIBUTION_RATES, age)[1]
+
+
+def take_home(age: int, gross_monthly: float) -> float:
+    """Monthly pay after the employee's CPF contribution."""
+    return gross_monthly - employee_rate(age) * min(gross_monthly, c.OW_CEILING_MONTHLY)
+
+
+def gross_from_take_home(age: int, net_monthly: float) -> float:
+    """The salary before CPF that leaves this much take-home pay. Above the wage
+    ceiling the employee's contribution is fixed, so every extra dollar is kept."""
+    rate, ceiling = employee_rate(age), c.OW_CEILING_MONTHLY
+    if net_monthly <= ceiling * (1 - rate):
+        return net_monthly / (1 - rate)
+    return net_monthly + rate * ceiling
+
+
 @dataclass
 class Contribution:
     employee: float

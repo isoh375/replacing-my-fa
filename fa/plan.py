@@ -192,4 +192,7 @@ def todo(plan: Plan, items: list) -> list[Action]:
             "Break your spending into categories",
             f"You spend about ${p.monthly_expenses:,.0f} a month. Splitting it into categories "
             "shows where it goes and where you could spend less.", "Spending"))
+    from .discovery import STAGES
+    if p.life_stage in STAGES:
+        out.append(Action(*STAGES[p.life_stage].task))
     return out + [x for x in actions(plan) if x.page != "Investing"]

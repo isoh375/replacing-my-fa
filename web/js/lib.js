@@ -13,28 +13,30 @@ export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const go = (page) => { window.location.hash = `#/${page}`; };
 
 // ---- API -------------------------------------------------------------------
-const TOKEN_KEY = "fa_token";
+// A sign-in gives a session token. It is kept in this browser until you sign out,
+// and sent with every request; the server stores only a hash of it.
+const TOKEN_KEY = "fa_session";
+const EMAIL_KEY = "fa_email";
 let token = null;
+let email = null;
 let onAuthLost = () => {};
 
+const local = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
+};
+
 export const auth = {
-  set(t) {
-    token = t;
-    try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch {}
+  set(t, e = null) {
+    token = t; email = t ? e : null;
+    local.set(TOKEN_KEY, token); local.set(EMAIL_KEY, email);
   },
   restore() {
-    try { token = sessionStorage.getItem(TOKEN_KEY); } catch { token = null; }
-    const claims = auth.claims();
-    if (claims && claims.exp * 1000 < Date.now() + 30_000) auth.set(null);
+    token = local.get(TOKEN_KEY); email = local.get(EMAIL_KEY);
     return token;
   },
-  claims() {
-    if (!token) return null;
-    try {
-      const body = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      return JSON.parse(decodeURIComponent(escape(atob(body))));
-    } catch { return null; }
-  },
+  email() { return email; },
+  signedIn() { return !!token; },
   onLost(fn) { onAuthLost = fn; },
 };
 
@@ -50,14 +52,34 @@ export async function api(path, { method = "GET", body } = {}) {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => null);
-  if (res.status === 401) { auth.set(null); onAuthLost(); }
-  if (!res.ok) {
-    const detail = data && data.detail;
-    const message = Array.isArray(detail) ? detail.map((d) => d.msg).join("; ")
-      : detail || `Something went wrong (${res.status}).`;
-    throw new ApiError(message, res.status);
-  }
+  if (!res.ok) throw failure(res, data);
   return data;
+}
+
+function failure(res, data) {
+  if (res.status === 401 && token) { auth.set(null); onAuthLost(); }   // the session ended
+  const detail = data && data.detail;
+  const message = Array.isArray(detail) ? detail.map((d) => d.msg).join("; ")
+    : detail || `Something went wrong (${res.status}).`;
+  return new ApiError(message, res.status);
+}
+
+// POST and read the answer as it arrives, calling onText with everything so far.
+export async function stream(path, body, onText) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`/api${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw failure(res, await res.json().catch(() => null));
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    onText(text);
+  }
+  return text + decoder.decode();
 }
 
 // Load something from the API, with a way to reload or replace it.

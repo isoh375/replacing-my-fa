@@ -9,12 +9,16 @@ function Section({ title, items, link }) {
       html`<${Metric} key=${label} label=${label} value=${value} text=${text} />`)}</div></div>`;
 }
 
-function Editor({ p, questions, onSaved }) {
-  const [f, setF] = useState({ ...p });
+function Editor({ p, questions, stages, bases, onSaved }) {
+  // Salaries are shown the way the user prefers to give them; the server stores them before CPF.
+  const shown = (basis) => basis === "net"
+    ? { monthly_income: p.derived.take_home, partner_income: p.derived.partner_take_home }
+    : { monthly_income: p.monthly_income, partner_income: p.partner_income };
+  const [f, setF] = useState({ ...p, ...shown(p.salary_basis) });
   const [problem, setProblem] = useState(null);
   const set = (k) => (v) => setF({ ...f, [k]: v ?? 0 });
   const hasBreakdown = Object.keys(p.spending || {}).length > 0;
-  const FIELDS = ["age", "citizen", "married", "dependants", "years_of_support", "owns_property", "first_timer",
+  const FIELDS = ["age", "life_stage", "salary_basis", "citizen", "married", "dependants", "years_of_support", "owns_property", "first_timer",
     "monthly_income", "partner_income", "annual_bonus", "monthly_expenses", "cash_savings", "investments",
     "cpf_oa", "cpf_sa", "cpf_ma", "debts", "oa_housing_monthly", "cover_death", "cover_ci", "has_shield_plan",
     "risk_answers"];
@@ -33,6 +37,8 @@ function Editor({ p, questions, onSaved }) {
         <${NumberField} label="People relying on your income" min=${0} max=${10} value=${f.dependants} onChange=${set("dependants")} />
         <${NumberField} label="Years they'd need support" min=${0} max=${40} value=${f.years_of_support} onChange=${set("years_of_support")} />
       </div>
+      <${Choice} legend="Stage of life" value=${f.life_stage} onChange=${set("life_stage")}
+        options=${stages.map((st) => [st.key, st.label])} />
       <div class="grid cols-2">
         <${Choice} legend="Singapore citizen" value=${f.citizen} onChange=${set("citizen")} options=${yesNo()} />
         <${Choice} legend="Married or planning a home with a partner" value=${f.married} onChange=${set("married")} options=${yesNo()} />
@@ -40,9 +46,13 @@ function Editor({ p, questions, onSaved }) {
         <${Choice} legend="First-time buyer of a subsidised flat" value=${f.first_timer} onChange=${set("first_timer")} options=${yesNo()} />
       </div>
       <h3>Income and spending</h3>
+      <${Choice} legend="Enter salaries as" value=${f.salary_basis}
+        onChange=${(v) => setF({ ...f, salary_basis: v, ...shown(v) })} options=${Object.entries(bases)} />
       <div class="grid cols-4">
-        <${Money} label="Monthly salary" value=${f.monthly_income} onChange=${set("monthly_income")} />
-        <${Money} label="Partner's salary" value=${f.partner_income} onChange=${set("partner_income")} />
+        <${Money} label=${f.salary_basis === "net" ? "Monthly take-home pay" : "Monthly salary, before CPF"}
+          value=${f.monthly_income} onChange=${set("monthly_income")} />
+        <${Money} label=${f.salary_basis === "net" ? "Partner's take-home pay" : "Partner's salary, before CPF"}
+          value=${f.partner_income} onChange=${set("partner_income")} />
         <${Money} label="Yearly bonus" step=${500} value=${f.annual_bonus} onChange=${set("annual_bonus")} />
         <${Money} label="Monthly spending" value=${f.monthly_expenses} onChange=${set("monthly_expenses")}
           disabled=${hasBreakdown} help=${hasBreakdown ? "Set by your categories on the Spending page." : null} />
@@ -76,7 +86,7 @@ function Editor({ p, questions, onSaved }) {
 function YourData({ config }) {
   const [problem, setProblem] = useState(null);
   const [confirming, setConfirming] = useState(false);
-  const signedIn = !!auth.claims();
+  const signedIn = !!config.accounts;
 
   const download = async () => {
     const data = await api("/export");
@@ -93,7 +103,6 @@ function YourData({ config }) {
   };
   const remove = async () => {
     await api("/me", { method: "DELETE" });
-    if (signedIn && window.google) window.google.accounts.id.disableAutoSelect();
     if (signedIn) auth.set(null);
     location.hash = "#/home"; location.reload();
   };
@@ -106,10 +115,10 @@ function YourData({ config }) {
       <button onClick=${download}>Download my plan</button>
       <label class="button">Restore a plan<input type="file" accept="application/json" hidden onChange=${restore} /></label>
       ${confirming
-        ? html`<span>This permanently removes your profile, goals and check-ins.</span>
+        ? html`<span>${signedIn ? "This permanently deletes your account, profile, goals and check-ins." : "This permanently removes your profile, goals and check-ins."}</span>
             <button class="danger" onClick=${remove}>Delete everything</button>
             <button class="link" onClick=${() => setConfirming(false)}>Keep my data</button>`
-        : html`<button class="danger" onClick=${() => setConfirming(true)}>${signedIn ? "Delete my data" : "Start again"}</button>`}
+        : html`<button class="danger" onClick=${() => setConfirming(true)}>${signedIn ? "Delete my account" : "Start again"}</button>`}
     </div>
     ${problem && html`<div style=${{ marginTop: ".75rem" }}><${Notice} tone="warn">${problem}<//></div>`}
   </div>`;
@@ -127,11 +136,11 @@ export function Profile({ config }) {
   return html`<${Page} title="Profile" intro=${`Everything the app knows about you. Last updated ${p.updated || "never"}.`}>
     ${saved && html`<${Notice} tone="good">Profile saved. Every page now uses these figures.<//>`}
     <div class="stack">
-      <${Section} title="About you" items=${[["Age", p.age], ["Singapore citizen", yes(p.citizen), true],
+      <${Section} title="About you" items=${[["Age", p.age], ["Stage of life", d.stage.label || "Not set", true], ["Singapore citizen", yes(p.citizen), true],
         ["With a partner", yes(p.married), true], ["People relying on you", p.dependants],
         ["Own a home", yes(p.owns_property), true], ["First-time buyer", yes(p.first_timer), true]]} />
       <${Section} title="Income and spending" link=${html`<a href="#/spending">Spending →</a>`} items=${[
-        ["Monthly salary", sgd(p.monthly_income)], ["Take-home pay", sgd(d.take_home)],
+        ["Monthly salary, before CPF", sgd(p.monthly_income)], ["Take-home pay", sgd(d.take_home)],
         ["Yearly bonus", sgd(p.annual_bonus)], ["Household income", sgd(d.household_income)],
         ["Monthly spending", sgd(p.monthly_expenses)],
         ["Spending split", Object.keys(p.spending || {}).length ? `${Object.keys(p.spending).length} categories` : "Total only", true]]} />
@@ -145,6 +154,7 @@ export function Profile({ config }) {
         ["Risk profile", d.risk_label, true], ["Retire at", p.retire_age],
         ["Invested each month", sgd(p.monthly_investment)]]} />
       <${Editor} key=${p.updated + JSON.stringify(p.derived)} p=${p} questions=${setup.data.risk_questions}
+        stages=${setup.data.stages} bases=${setup.data.salary_bases}
         onSaved=${(np) => { set(np); setSaved(true); window.scrollTo(0, 0); }} />
     </div>
     <${YourData} config=${config} />

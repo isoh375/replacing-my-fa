@@ -12,15 +12,16 @@ import { Cpf } from "./pages/cpf.js";
 import { Investing } from "./pages/investing.js";
 import { Schemes } from "./pages/schemes.js";
 import { Welcome, Interview } from "./pages/interview.js";
+import { Ask } from "./pages/ask.js";
 
 const PAGES = {
   home: ["Home", Home], goals: ["Goals", Goals], plan: ["Your plan", YourPlan],
-  spending: ["Spending", Spending], tracker: ["Tracker", Tracker], profile: ["Profile", Profile],
+  ask: ["Ask about your plan", Ask], spending: ["Spending", Spending], tracker: ["Tracker", Tracker], profile: ["Profile", Profile],
   protection: ["Protection", Protection], cpf: ["CPF and retirement", Cpf],
   investing: ["Investing", Investing], schemes: ["Schemes and news", Schemes],
 };
 const SECTIONS = [
-  ["Your money", ["home", "goals", "plan", "spending", "tracker", "profile"]],
+  ["Your money", ["home", "goals", "plan", "ask", "spending", "tracker", "profile"]],
   ["The working", ["protection", "cpf", "investing", "schemes"]],
 ];
 
@@ -35,33 +36,49 @@ function useRoute() {
   return route;
 }
 
-function SignIn({ config, onToken }) {
-  const [error, setError] = useState(null);
-  useEffect(() => {
-    let tries = 0;
-    const setup = () => {
-      const g = window.google && window.google.accounts && window.google.accounts.id;
-      if (!g) {
-        if (++tries > 50) setError("Google sign-in couldn't load. Check your connection and refresh.");
-        else setTimeout(setup, 100);
-        return;
-      }
-      g.initialize({ client_id: config.google_client_id, auto_select: true,
-                     callback: (r) => onToken(r.credential) });
-      g.renderButton(document.getElementById("google-button"),
-                     { theme: "outline", size: "large", text: "signin_with", shape: "pill" });
-      g.prompt();
-    };
-    setup();
-  }, []);
+function SignIn({ config, onSession }) {
+  const [mode, setMode] = useState("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [problem, setProblem] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const creating = mode === "signup";
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setProblem(null); setBusy(true);
+    try {
+      const s = await api(creating ? "/signup" : "/signin", { method: "POST", body: { email, password } });
+      onSession(s.token, s.email);
+    } catch (err) { setProblem(err.message); setBusy(false); }
+  };
+  const switchTo = (m) => { setMode(m); setProblem(null); };
+
   return html`<main class="centre">
     <h1>Replacing My FA</h1>
     <p>A financial adviser starts by getting to know you: your situation, your money and what
       you want from life. So does this app, except it shows its working and earns no commission.</p>
-    <p class="muted">Sign in to keep your plan between visits. Only you can see what you enter,
-      and you can download or delete it at any time.</p>
-    <div id="google-button" style=${{ margin: "1.5rem 0" }}></div>
-    ${error && html`<div class="notice warn">${error}</div>`}
+    <form class="card stack signin" onSubmit=${submit} noValidate>
+      <h2>${creating ? "Create an account" : "Sign in"}</h2>
+      <label>Email
+        <input type="email" autocomplete="email" value=${email} required
+          onInput=${(e) => setEmail(e.target.value)} /></label>
+      <label>Password
+        <input type="password" autocomplete=${creating ? "new-password" : "current-password"}
+          value=${password} required minLength="8" onInput=${(e) => setPassword(e.target.value)} />
+        ${creating && html`<span class="muted">At least 8 characters.</span>`}</label>
+      ${problem && html`<div class="notice warn" role="alert">${problem}</div>`}
+      <div class="row">
+        <button class="primary" type="submit" disabled=${busy}>
+          ${busy ? "Just a moment…" : creating ? "Create account" : "Sign in"}</button>
+        ${creating
+          ? html`<span>Have an account? <button type="button" class="link" onClick=${() => switchTo("signin")}>Sign in</button></span>`
+          : html`<span>New here? <button type="button" class="link" onClick=${() => switchTo("signup")}>Create an account</button></span>`}
+      </div>
+    </form>
+    <p class="muted">Your plan is saved to your account, which only you can open. Your password
+      is stored only as a one-way hash, and you can download or delete everything at any time.
+      There is no password reset yet, so keep your password somewhere safe.</p>
     <p class="disclaimer">${config.disclaimer}</p>
   </main>`;
 }
@@ -70,7 +87,6 @@ function Shell({ route, config, me, flash, setFlash, refreshMe, signOut }) {
   const [open, setOpen] = useState(false);
   const page = PAGES[route] ? route : "home";
   const [title, Component] = PAGES[page];
-  const claims = auth.claims();
   const first = useRef(true);
   useEffect(() => {
     setOpen(false);
@@ -89,7 +105,7 @@ function Shell({ route, config, me, flash, setFlash, refreshMe, signOut }) {
         </div>`)}
       </nav>
       <div class="account">
-        ${claims ? html`<p>Signed in as ${claims.email}</p>
+        ${config.accounts ? html`<p>Signed in as ${me.email || auth.email()}</p>
           <button onClick=${signOut}>Sign out</button>`
           : html`<p>Saved on ${config.storage || "this session only"}.</p>`}
         <p><a href="/docs" target="_blank" rel="noopener">API documentation</a></p>
@@ -124,20 +140,20 @@ function App() {
     auth.onLost(() => { setSignedIn(false); setMe(null); });
     api("/config").then((c) => {
       setConfig(c);
-      setSignedIn(!c.google_client_id || !!auth.restore());
+      setSignedIn(!c.accounts || !!auth.restore());
     }, setError);
   }, []);
   useEffect(() => { if (signedIn) refreshMe(); }, [signedIn]);
 
-  const onToken = (t) => { auth.set(t); setSignedIn(true); };
+  const onSession = (t, email) => { auth.set(t, email); setSignedIn(true); };
   const signOut = () => {
-    if (window.google) window.google.accounts.id.disableAutoSelect();
+    api("/signout", { method: "POST" }).catch(() => {});
     auth.set(null); setMe(null); setSignedIn(false);
   };
 
   if (error) return html`<main class="centre"><${Failed} error=${error} retry=${() => location.reload()} /></main>`;
   if (!config) return html`<p class="booting">Loading…</p>`;
-  if (!signedIn) return html`<${SignIn} config=${config} onToken=${onToken} />`;
+  if (!signedIn) return html`<${SignIn} config=${config} onSession=${onSession} />`;
   if (!me) return html`<p class="booting">Opening your plan…</p>`;
 
   const finished = (message) => { setFlash(message); refreshMe().then(() => go("home")); };

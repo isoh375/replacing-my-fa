@@ -68,6 +68,8 @@ export function Goals({ setFlash }) {
   const available = (kinds.data || []).filter((k) => k.available);
 
   return html`<${Page} title="Goals">
+    ${data.stage && html`<${Notice}><strong>${data.stage.label}.</strong> ${data.stage.focus}
+      <a href="#/profile" style=${{ marginLeft: ".5rem" }}>Change your stage</a><//>`}
     <div class="row" style=${{ marginBottom: "1rem" }}>
       <button onClick=${() => go("interview")}>Go through the questions again</button>
     </div>

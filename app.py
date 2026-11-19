@@ -7,7 +7,7 @@ import streamlit as st
 from fa import goals as goal_engine
 from fa import plan as planner
 from fa import store
-from views.common import auth_enabled, current_user, get_store
+from views.common import auth_enabled, current_user, get_store, sign_out, signed_in
 
 
 def gate(page: str, title: str, icon: str) -> None:
@@ -18,7 +18,7 @@ def gate(page: str, title: str, icon: str) -> None:
 
 st.set_page_config(page_title="Replacing My FA", page_icon="🧾", layout="wide")
 
-if auth_enabled() and not st.user.is_logged_in:
+if auth_enabled() and not signed_in():
     gate("views/login.py", "Sign in", ":material/login:")
 
 user = current_user()
@@ -29,10 +29,9 @@ state = st.session_state["state"]
 
 if auth_enabled():
     with st.sidebar:
-        st.caption(f"Signed in as {st.user.get('email', 'you')}")
+        st.caption(f"Signed in as {signed_in()['email']}")
         if st.button("Sign out", icon=":material/logout:"):
-            st.session_state.clear()
-            st.logout()
+            sign_out()
 
 if not state["profile_confirmed"]:
     # Nothing else opens until the user has told the app about themselves.
@@ -53,6 +52,7 @@ pages = st.navigation({
         st.Page("views/dashboard.py", title="Home", icon=":material/home:", default=True),
         st.Page("views/goals.py", title="Goals", icon=":material/flag:"),
         st.Page("views/roadmap.py", title="Your plan", icon=":material/map:"),
+        st.Page("views/ask.py", title="Ask about your plan", icon=":material/forum:"),
         st.Page("views/spending.py", title="Spending", icon=":material/receipt_long:"),
         st.Page("views/tracker.py", title="Tracker", icon=":material/monitoring:"),
         st.Page("views/profile.py", title="Profile", icon=":material/person:"),

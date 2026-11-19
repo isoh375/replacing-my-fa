@@ -13,9 +13,11 @@ class ClientProfile:
     years_of_support: int = 0        # how long dependants would need support
     owns_property: bool = False
     first_timer: bool = True
+    life_stage: str = ""             # a key of fa.discovery.STAGES; "" if never asked
 
     # Cash flow (monthly, gross)
-    monthly_income: float = 4_500
+    monthly_income: float = 4_500    # always before CPF; see salary_basis
+    salary_basis: str = "gross"      # how the user prefers to enter it: "gross" or "net"
     partner_income: float = 0
     annual_bonus: float = 4_500
     monthly_expenses: float = 2_200

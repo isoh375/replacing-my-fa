@@ -169,3 +169,23 @@ th { color: var(--ink-2); font-weight: 600; }
 .disclaimer { margin-top: 2.5rem; font-size: .8rem; color: var(--muted); }
 ul.tight { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
 .centre { max-width: 760px; margin: 0 auto; padding: 3rem 16px; }
+
+/* Sign-in */
+.signin { max-width: 420px; margin: 1.5rem 0; }
+.signin h2 { margin: 0; }
+.signin label { display: grid; gap: .3rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.small { font-size: .85rem; }
+
+/* Ask about your plan */
+.chat { display: grid; gap: .75rem; margin: 1rem 0; }
+.bubble { border-radius: var(--radius); padding: .75rem 1rem; max-width: 46rem; overflow-wrap: anywhere; }
+.bubble.user { background: var(--info-bg); color: var(--info-ink); justify-self: end; white-space: pre-wrap; }
+.bubble.assistant { background: var(--panel); border: 1px solid var(--line); }
+.bubble p { margin: 0 0 .6rem; } .bubble p:last-child { margin-bottom: 0; }
+.bubble ul, .bubble ol { margin: 0 0 .6rem; padding-left: 1.25rem; }
+.bubble h3 { margin: .25rem 0 .5rem; font-size: 1rem; }
+.suggestions { margin-bottom: 1rem; }
+.suggestions button { text-align: left; }
+.ask-form { display: grid; gap: .5rem; margin-bottom: 1rem; }
+.ask-form textarea { width: 100%; resize: vertical; }

@@ -3,7 +3,8 @@
 A web app that does the core jobs of a Singapore financial adviser (FA): you answer a
 fact-find, and it works out your goals and protection gaps, projects your CPF, plans
 your investments, reviews your spending, and tells you which government schemes apply
-to you. Each person signs in with Google and keeps their own plan.
+to you. Each person signs up with an email and password and keeps their own plan, and
+can ask an AI to explain it in plain English.
 
 It comes in two front ends over one Python engine:
 
@@ -34,6 +35,9 @@ figure is worked out, and puts a dollar figure on what adviser fees cost over a 
    less on each want to see what it frees up for your goals and your retirement.
 4. **Track your progress.** The Tracker takes a monthly check-in of your balances and
    shows your net worth over time and how each goal is keeping pace.
+5. **Ask about it.** The Ask page explains your plan in plain English and answers
+   follow-up questions, such as "why is my home goal behind?" or "which goal should I
+   fund first?". See below.
 
 The welcome screen also offers a sample client with six months of history, for
 looking around without entering anything.
@@ -48,7 +52,7 @@ questions is also the order in which goals should be funded.
 
 | Layer | What it asks | What it produces |
 |---|---|---|
-| Where you stand | Age, citizenship, partner, home ownership; income, spending, savings, investments and CPF | Your profile. CPF balances can be estimated from age and salary if you don't know them. |
+| Where you stand | Age, citizenship, partner, home ownership and stage of life; income, spending, savings, investments and CPF | Your profile. Salary can be given before CPF or as take-home pay, and CPF balances can be estimated from age and salary if you don't know them. |
 | 1. Safety net | Whether anyone relies on you; insurance you already have; whether you owe money. Your cash is compared with your spending. | Emergency fund, protection, clearing debt |
 | 2. Next five years | Which life events you expect, when, and roughly what they cost | Wedding, home, children's education, a big purchase |
 | 3. Later life | The age you want work to be optional, the lifestyle you want then, and five questions on how you handle investment risk | Retirement, and your risk profile |
@@ -65,6 +69,19 @@ Three rules shape the questions:
 - **Fixed rules, shown working.** Each answer maps to the profile or a goal by a rule in
   `fa/discovery.py`. The same answers always give the same plan, and every goal
   shows the answer it came from.
+
+**Stage of life.** The first step asks which of five stages you are in: starting out,
+settling down, raising a family, established, or nearing retirement. The stage changes
+no figure. It decides what the app tells you to focus on (shown on the review and the
+Goals page), which life events it suggests you might be planning, one task on the to-do
+list (such as "Prepare for 55 and 65"), and, for the established stage, a goal to keep
+spare money invested. Profiles saved before the question existed get a first guess from
+age, which you can change on the Profile page.
+
+**Take-home pay.** If you know what reaches your bank rather than your payslip figure,
+give that instead. The app works out the salary before CPF from your age's employee
+contribution rate and the $8,000 wage ceiling, stores that, and shows your salary the way
+you gave it next time.
 
 The interview ends with a review of what it heard, in funding order, where you can
 drop any goal before it is added. You can run it again whenever life changes: it
@@ -87,6 +104,28 @@ language model, so the app runs offline with no API key.
 | Investment planning | A five-question risk profile, a three-fund model portfolio, 2,000 Monte Carlo paths towards your retirement target, and the monthly amount that gives a 3-in-4 chance of reaching it. |
 | Keeping you informed | Rules match you to schemes such as BTO flats, the Enhanced CPF Housing Grant, SRS and CPF top-ups, explain why in your own numbers, and pull the past month's headlines on each. |
 | The annual review | An ordered to-do list on the Home page. |
+| Explaining it all | The Ask page: Claude, an AI model, explains the plan and answers questions about it, using only the figures the app has worked out. |
+
+## Plain-English explanations
+
+An adviser's real value is often the conversation: what the numbers mean for you and
+what would change them. The Ask page provides that with Claude (Anthropic's model,
+`claude-opus-5-5` by default), but the calculators stay in charge:
+
+- **The app works out every figure; the model only explains.** Each question is sent
+  with a fact sheet built by `fa/explain.py` from the same engines every page uses:
+  your profile, spending and 50/30/20 check, goals and their status, protection gaps,
+  CPF projection, retirement simulation, matched schemes and the to-do list.
+- **It is told to stay within that sheet.** It must not invent figures or rules, must
+  say when a question isn't covered and point to the page that is, must not recompute
+  projections, and must not name products, funds or insurers.
+- **Privacy.** The fact sheet and the conversation are sent to Anthropic's API; email
+  addresses and account ids are not. The page says so next to the question box.
+- **Cost control.** Each person can ask 40 questions a day (`FA_AI_DAILY_LIMIT`), each
+  question is capped at 4,000 characters, and follow-ups reuse a cached fact sheet.
+- **Off by default.** Without `ANTHROPIC_API_KEY` the page says it is switched off and
+  everything else works as before. The tests replace the model with a stand-in, so
+  they run offline and cost nothing.
 
 ## Run it on your own computer
 
@@ -104,25 +143,42 @@ uvicorn api.main:app --reload         # web app at http://localhost:8000, API do
 streamlit run app.py                  # Streamlit app at http://localhost:8501
 ```
 
-Without sign-in settings there is a single local user and no login screen. Run the
+Without `FA_ACCOUNTS=1` there is a single local user and no sign-in screen. Run the
 tests with `pytest`.
+
+On Windows with Smart App Control, the `streamlit.exe` and `uvicorn.exe` launchers can be
+blocked. Start them through Python instead: `python -m streamlit run app.py`,
+`python -m uvicorn api.main:app --reload` and `python -m pytest`.
 
 ## Accounts, storage and privacy
 
-| Setting | Where | What it does |
-|---|---|---|
-| `GOOGLE_CLIENT_ID` | web app | Turns on Google sign-in. The API checks every request's Google ID token and saves the plan under that account. |
-| `[auth]` in `.streamlit/secrets.toml` | Streamlit app | Turns on Google sign-in with Streamlit's `st.login`. |
-| `DATABASE_URL` | both | A shared Postgres database (Supabase, Neon or any other). Without it, plans go to `data/app.db`. |
-| `FA_ENCRYPTION_KEY` | both | Encrypts each plan before it is written, so the database never holds anyone's finances in plain text. |
-| `FA_NO_DISK=1` | both | Keeps plans in memory only, for demos. |
+| Setting | What it does |
+|---|---|
+| `FA_ACCOUNTS=1` | Turns on email and password accounts. Without it there is one local user, which suits your own computer. |
+| `DATABASE_URL` | A shared Postgres database (Supabase, Neon or any other). Without it, plans and accounts go to `data/app.db`. |
+| `FA_ENCRYPTION_KEY` | Encrypts each plan before it is written, so the database never holds anyone's finances in plain text. |
+| `ANTHROPIC_API_KEY` | Turns on the Ask page. `FA_AI_MODEL` and `FA_AI_DAILY_LIMIT` change the model and the daily allowance. |
+| `FA_NO_DISK=1` | Keeps plans in memory only, for demos. |
 
-Templates are in `.env.example` and `.streamlit/secrets.toml.example`; to use a `.env`
-file locally, add `--env-file .env` to the `uvicorn` command. Each plan is
-one row keyed by the Google account's stable id, so users never see each other's
-data. Singapore's Personal Data Protection Act asks that personal data is kept only
-as long as needed and can be withdrawn, so every user can download their plan as JSON
-or delete it permanently from the Profile page.
+The web app reads these from the environment (or `.env`, with `--env-file .env`); the
+Streamlit app also reads them from `.streamlit/secrets.toml`. Templates are in
+`.env.example` and `.streamlit/secrets.toml.example`. Both apps share one set of
+accounts, so the same email and password open the same plan in either.
+
+How accounts are kept safe (`fa/accounts.py`):
+
+- Passwords are never stored: each is hashed with scrypt and a random salt, and
+  checked in constant time.
+- Signing in returns a random session token that lasts 30 days. The database keeps
+  only its SHA-256 hash, and signing out deletes it.
+- After five wrong passwords, an email is locked for 15 minutes, and an unknown email
+  takes as long to refuse as a wrong password, so the app doesn't reveal who has an
+  account.
+- There is no password reset yet, because that needs an email service.
+
+Singapore's Personal Data Protection Act asks that personal data is kept only as long
+as needed and can be withdrawn, so every user can download their plan as JSON, or
+delete their account and everything in it, from the Profile page.
 
 ## Put it online
 
@@ -130,15 +186,14 @@ or delete it permanently from the Profile page.
    (Project settings, Database, the "Transaction pooler" URI). Generate an encryption
    key with
    `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
-2. **Google sign-in.** In Google Cloud Console, create an OAuth client of type "Web
-   application". Add your web app's address as an authorised JavaScript origin, and
-   `https://<your-streamlit-app>.streamlit.app/oauth2callback` as a redirect URI.
+2. **AI key (optional).** Create an API key in the Claude Console
+   (https://platform.claude.com) and set a monthly spend limit there.
 3. **Web app on Render.** Create a Blueprint from this repository; `render.yaml`
-   sets it up. Enter `GOOGLE_CLIENT_ID`, `DATABASE_URL` and `FA_ENCRYPTION_KEY` when
-   asked.
-4. **Streamlit app on Streamlit Community Cloud.** Deploy `app.py` from this
+   sets it up with accounts switched on. Enter `DATABASE_URL`, `FA_ENCRYPTION_KEY` and
+   `ANTHROPIC_API_KEY` when asked.
+4. **Streamlit app on Streamlit Community Cloud (optional).** Deploy `app.py` from this
    repository, and paste `.streamlit/secrets.toml.example`, filled in, as the app's
-   secrets. Use the same database and key as the web app so they share plans.
+   secrets. Use the same database and key as the web app so they share accounts.
 
 ## How it is built
 
@@ -146,9 +201,9 @@ or delete it permanently from the Profile page.
 api/
   main.py         FastAPI routes: interview, profile, goals, spending, tracker, analysis
   service.py      Turns a saved plan into the JSON each screen needs
-  auth.py         Checks Google ID tokens; one local user when sign-in is off
+  auth.py         Works out who is calling from their session token
 web/              The browser app: React and Plotly as ES modules, no build step
-  js/app.js       Sign-in, the welcome gate, navigation
+  js/app.js       Sign-in form, the welcome gate, navigation
   js/pages/       One file per page
 app.py            Streamlit: signs in, loads the user's plan, sets up navigation
 views/            Streamlit pages; Streamlit and Plotly only
@@ -165,7 +220,9 @@ fa/
   discovery.py    The goal interview: questions and the rules that map answers to goals
   spending.py     Spending categories, the 50/30/20 check, cut-back what-ifs
   goals.py        Reads goals from text, costs them, assesses progress
-  store.py        Each user's plan in SQLite or Postgres, optionally encrypted
+  store.py        Plans, accounts and sessions in SQLite or Postgres, plans optionally encrypted
+  accounts.py     Sign-up, sign-in and sessions: password hashing, expiry, lockout
+  explain.py      The fact sheet and instructions for the Ask page, and the Claude API call
 tests/            Checks against published figures, hand-worked cases, the API and storage
 ```
 
@@ -209,10 +266,13 @@ All figures were checked on 10 November 2026 and live in `fa/constants.py`.
   ignored, which makes the shortfall conservative.
 - Self-employed people, permanent residents in their first two years, and pensions
   are not handled.
+- Answers on the Ask page come from a language model. They are told to use only the
+  app's figures, but they can still be wrong or incomplete, and the page says so.
+- In the Streamlit app, refreshing the page signs you out, because Streamlit keeps no
+  cookie for its own sign-in. The web app keeps you signed in for 30 days.
 
 ## What comes next
 
-- An LLM layer that explains the plan in plain language and answers follow-up
-  questions, with the calculators as its source of truth.
+- Password reset by email, and signing in with Google as an option.
 - Comparing specific products: term against whole life, and buy-term-invest-the-rest.
 - Planning for a home purchase, including loan affordability and CPF usage.

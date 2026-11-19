@@ -1,6 +1,7 @@
 import streamlit as st
 
 from fa import goals as goal_engine
+from fa.discovery import STAGES
 from fa.goals import KINDS, ONE_ONLY
 from views import interview
 from views.common import goals, md, plan, save_goals, sgd, today
@@ -21,6 +22,9 @@ if flash := st.session_state.pop("flash", None):
     a, b, _ = st.columns([1, 1, 3])
     a.page_link("views/roadmap.py", label="See your plan", icon=":material/map:")
     b.page_link("views/profile.py", label="See your profile", icon=":material/person:")
+
+if stage := STAGES.get(p.life_stage):
+    st.info(f"**{stage.label}.** {stage.focus}", icon=":material/timeline:")
 
 if st.button("Go through the questions again", icon=":material/quiz:"):
     interview.start()

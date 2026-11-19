@@ -13,12 +13,19 @@ planning pyramid from the base up:
     4. Extras          anything left over
 
 Each layer is only worth building once the one below it holds, so the order
-of the interview is also the order in which goals should be funded. Every
+of the interview is also the order in which goals should be funded.
+
+The interview also asks which stage of life the person is in. The stage
+doesn't change any figure. It says what an adviser would focus on at that
+stage, suggests the life events people at that stage usually plan for, adds
+the goal the stage most calls for, and puts one stage-specific task on the
+to-do list. Every
 question has a small set of answers or a number, and maps to the profile or
 to a goal by a fixed rule, so the same answers always produce the same plan
 and each goal can say which answer it came from.
 """
 
+from dataclasses import dataclass
 from datetime import date
 
 from . import constants as c
@@ -50,19 +57,85 @@ DEBT = {"none": "No", "cheap": "Yes, a study loan or similar low-interest loan",
 EVENTS = {"wedding": "Getting married", "home": "Buying a home",
           "child": "Having a child", "purchase": "A big purchase or trip"}
 LIFESTYLES = {"Basic": 1_800, "Comfortable": 3_000, "Generous": 5_000}
+SALARY_BASES = {"gross": "Before CPF, as on my payslip",
+                "net": "Take-home, after CPF, as paid into my bank"}
+
+
+@dataclass(frozen=True)
+class Stage:
+    label: str
+    hint: str            # shown under the label when choosing
+    focus: str           # what an adviser would concentrate on
+    events: tuple        # life events people at this stage often plan for
+    task: tuple          # (title, detail, page) added to the to-do list
+
+
+STAGES = {
+    "starting": Stage(
+        "Starting out", "First jobs, first savings, living with family or renting",
+        "Build an emergency fund, clear any expensive debt and start investing early. "
+        "Time is your biggest advantage now: money invested in your twenties has the "
+        "longest to grow.",
+        ("purchase",),
+        ("Make saving automatic",
+         "Set up a standing instruction on payday that moves money to your goals and "
+         "investments, so saving happens before spending.", "Your plan")),
+    "settling": Stage(
+        "Settling down", "A partner, a wedding or a first home on the horizon",
+        "Most of your big costs arrive in the next few years. Save for the wedding and the "
+        "home in cash or bonds, keep investing for retirement, and check your combined "
+        "income against HDB's ceilings and grants.",
+        ("wedding", "home"),
+        ("Plan the big costs together",
+         "If you share costs with a partner, agree who puts what towards the wedding and "
+         "the home, and whether you will apply for a flat as a couple.", "Your plan")),
+    "family": Stage(
+        "Raising a family", "Children, or parents, who rely on your income",
+        "Protect the people who rely on you first, with enough cover and an emergency fund "
+        "of six months. Then save for education alongside retirement; don't pause "
+        "retirement saving for it.",
+        ("child", "home"),
+        ("Check your cover and make a nomination",
+         "Check your life and critical illness cover against what your family would need, "
+         "and make a CPF nomination and a will so your savings go where you intend.", "Protection")),
+    "established": Stage(
+        "Established", "Earning the most you will, with costs settling down",
+        "Your earning power is at its peak, so this is when retirement savings grow fastest "
+        "and tax reliefs such as SRS and CPF cash top-ups are worth the most. Keep spare "
+        "money working.",
+        (),
+        ("Use your tax reliefs",
+         "With your income at its highest, SRS contributions and CPF cash top-ups save the "
+         "most tax now. See which apply on the Schemes and news page.", "Schemes and news")),
+    "nearing": Stage(
+        "Nearing retirement", "Within about ten years of stopping work",
+        "Shift from growing money to securing an income: clear debts before you stop, "
+        "reduce investment risk as the date nears, and plan how your CPF Retirement "
+        "Account and CPF LIFE will pay you.",
+        (),
+        ("Prepare for 55 and 65",
+         "Check how much will be set aside in your Retirement Account at 55, and which "
+         "CPF LIFE plan suits you before payouts start at 65.", "CPF and retirement")),
+}
+
+
+def stage_for_age(age: int) -> str:
+    """A first guess at someone's stage, for profiles saved before the question existed."""
+    return ("starting" if age < 28 else "settling" if age < 35 else "family" if age < 45
+            else "established" if age < 55 else "nearing")
 
 # Figures a new user is asked for. They start blank so nobody keeps an example by accident.
 NUMBERS = ["age", "monthly_income", "partner_income", "annual_bonus", "monthly_expenses",
            "cash_savings", "investments", "monthly_investment", "home_loan",
            "oa_housing_monthly", "cpf_oa", "cpf_sa", "cpf_ma", "cover_death", "cover_ci"]
 # Answers that must be given before moving on: step -> [(answer, label)]
-REQUIRED = {0: [("age", "your age")],
+REQUIRED = {0: [("age", "your age"), ("life_stage", "your stage of life")],
             1: [("monthly_income", "your monthly salary"),
                 ("monthly_expenses", "your monthly spending"),
                 ("cash_savings", "your cash savings")]}
 
 DEFAULTS = {
-    "citizen": True, "situation": "single", "owns_property": False, "first_timer": True,
+    "citizen": True, "situation": "single", "life_stage": None, "salary_basis": "gross", "owns_property": False, "first_timer": True,
     "cpf_estimate": True, "has_shield_plan": False, "spend_mode": "breakdown",
     "dependants": "no", "dependants_count": 1, "support_years": 20,
     "debt": "none", "debt_amount": 10_000, "events": [],
@@ -92,6 +165,12 @@ def initial_answers(profile: dict, confirmed: bool) -> dict:
         a[f"spend_{k}"] = int(round(spending[k])) if k in spending else None
     a["spend_mode"] = "breakdown" if spending else "total"
     a["situation"] = "partner" if profile["married"] else "single"
+    a["life_stage"] = profile.get("life_stage") or stage_for_age(int(profile["age"]))
+    a["salary_basis"] = "net" if profile.get("salary_basis") == "net" else "gross"
+    if a["salary_basis"] == "net":       # show salaries the way the user gave them
+        for name in ("monthly_income", "partner_income"):
+            if a.get(name) is not None:
+                a[name] = int(round(cpf.take_home(int(profile["age"]), profile[name])))
     a["cpf_estimate"] = False
     a["home_loan"] = int(profile["debts"]) if profile["owns_property"] else 0
     if profile["dependants"]:
@@ -138,10 +217,15 @@ def apply_to_profile(answers: dict, profile: dict) -> None:
     partner = a["situation"] == "partner"
     owns = a["owns_property"]
     age = int(n("age")) or profile["age"]
+    net = a["salary_basis"] == "net"
+    gross = lambda name: cpf.gross_from_take_home(age, n(name)) if net else n(name)
     profile.update(
         age=age, citizen=a["citizen"], married=partner, owns_property=owns,
         first_timer=a["first_timer"] and not owns,
-        monthly_income=n("monthly_income"), partner_income=n("partner_income") if partner else 0,
+        life_stage=a["life_stage"] if a["life_stage"] in STAGES else "",
+        salary_basis="net" if net else "gross",
+        monthly_income=gross("monthly_income"),
+        partner_income=gross("partner_income") if partner else 0,
         annual_bonus=n("annual_bonus"), monthly_expenses=n("monthly_expenses"),
         cash_savings=n("cash_savings"), investments=n("investments"),
         monthly_investment=n("monthly_investment"),
@@ -159,7 +243,7 @@ def apply_to_profile(answers: dict, profile: dict) -> None:
     if spending:     # otherwise the total given stands
         profile["monthly_expenses"] = sum(spending.values())
     if a["cpf_estimate"]:
-        profile.update(estimate_cpf(age, n("monthly_income"), n("annual_bonus")))
+        profile.update(estimate_cpf(age, profile["monthly_income"], n("annual_bonus")))
     else:
         profile.update(cpf_oa=n("cpf_oa"), cpf_sa=n("cpf_sa"), cpf_ma=n("cpf_ma"))
 
@@ -234,6 +318,9 @@ def goals_from_answers(answers: dict, p: ClientProfile, today: date) -> list[Goa
     # Layer 4: extras
     if a["wealth"]:
         add("wealth", "You want spare money to keep growing once the rest is covered.")
+    elif a["life_stage"] == "established":
+        add("wealth", "You said you are established, earning the most you will. Money left "
+                      "over once your other goals are covered is worth keeping invested.")
     have = {g.kind for g in out}
     for goal in draft_goals(a["extra_text"] or "", p, today):
         if goal.kind not in have or goal.kind == "purchase":

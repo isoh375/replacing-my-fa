@@ -4,7 +4,8 @@ import streamlit as st
 
 from datetime import date
 
-from fa import store
+from fa import cpf, store
+from fa.discovery import SALARY_BASES, STAGES
 from fa.invest import RISK_QUESTIONS
 from views.common import (auth_enabled, current_user, get_store, persist, plan, sgd, state,
                           storage_note, today)
@@ -43,6 +44,8 @@ if s["profile_confirmed"]:
             else "First-time buyer" if p.first_timer else "Not a first-timer")
     section("About you", [
         ("Age", str(p.age)),
+        ("Stage of life", STAGES[p.life_stage].label if p.life_stage in STAGES else "Not set",
+         STAGES[p.life_stage].focus if p.life_stage in STAGES else None),
         ("Citizenship", "Singapore citizen" if p.citizen else "Not a citizen"),
         ("Situation", "With a partner" if p.married else "Single"),
         ("Home", home),
@@ -51,9 +54,9 @@ if s["profile_confirmed"]:
     ])
 
     left_over = pl.take_home - p.monthly_expenses
-    income = [("Monthly salary", sgd(p.monthly_income))]
+    income = [("Monthly salary, before CPF", sgd(p.monthly_income))]
     if p.married:
-        income.append(("Partner's salary", sgd(p.partner_income)))
+        income.append(("Partner's salary, before CPF", sgd(p.partner_income)))
     income += [
         ("Yearly bonus", sgd(p.annual_bonus)),
         ("Take-home after CPF", sgd(pl.take_home), "Monthly salary less your CPF contribution."),
@@ -97,8 +100,18 @@ else:
     st.page_link("views/goals.py", label="Answer the questions", icon=":material/quiz:")
 
 edit_label = "Edit your details" if s["profile_confirmed"] else "Or fill it in directly"
-with st.expander(edit_label), st.form("profile"):
+expander = st.expander(edit_label)
+basis = expander.radio("Enter salaries as", list(SALARY_BASES), format_func=SALARY_BASES.get,
+                       index=list(SALARY_BASES).index(d.get("salary_basis", "gross")),
+                       horizontal=True, key="profile_salary_basis")
+net = basis == "net"
+shown = lambda name: int(round(cpf.take_home(int(d["age"]), d[name]) if net else d[name]))
+with expander, st.form("profile"):
     st.subheader("About you")
+    stages = list(STAGES)
+    life_stage = st.radio("Stage of life", stages, format_func=lambda k: STAGES[k].label,
+                          index=stages.index(d["life_stage"]) if d.get("life_stage") in STAGES
+                          else None, horizontal=True)
     a, b, c = st.columns(3)
     age = a.number_input("Age", 18, 70, int(d["age"]))
     dependants = b.number_input("People who depend on your income", 0, 10, int(d["dependants"]))
@@ -112,9 +125,12 @@ with st.expander(edit_label), st.form("profile"):
 
     st.subheader("Income and spending")
     a, b, c, e = st.columns(4)
-    monthly_income = a.number_input("Gross monthly salary ($)", 0, 50_000, int(d["monthly_income"]), 100)
-    partner_income = b.number_input("Partner's monthly salary ($)", 0, 50_000,
-                                    int(d["partner_income"]), 100,
+    monthly_income = a.number_input(
+        "Monthly take-home pay ($)" if net else "Monthly salary, before CPF ($)",
+        0, 50_000, shown("monthly_income"), 100)
+    partner_income = b.number_input(
+        "Partner's take-home pay ($)" if net else "Partner's salary, before CPF ($)",
+        0, 50_000, shown("partner_income"), 100,
                                     help="Only used if you are married or buying with a partner.")
     annual_bonus = c.number_input("Yearly bonus ($)", 0, 500_000, int(d["annual_bonus"]), 500)
     has_breakdown = bool(d.get("spending"))
@@ -150,7 +166,11 @@ with st.expander(edit_label), st.form("profile"):
         answers.append(options.index(choice) + 1)
 
     if st.form_submit_button("Save profile", type="primary"):
+        if net:     # stored before CPF, like every other salary in the app
+            monthly_income = cpf.gross_from_take_home(int(age), monthly_income)
+            partner_income = cpf.gross_from_take_home(int(age), partner_income)
         d.update(
+            life_stage=life_stage or "", salary_basis=basis,
             age=int(age), citizen=citizen, married=married, dependants=int(dependants),
             years_of_support=int(years_of_support) if dependants else 0,
             owns_property=owns_property, first_timer=first_timer,
@@ -182,13 +202,14 @@ if uploaded and b.button("Restore this file"):
         st.rerun()
     except ValueError:
         b.error("That file is not a saved plan.")
-with c.popover("Delete my data" if auth_enabled() else "Start again"):
-    st.markdown("This permanently removes your profile, goals and check-ins"
-                + (" from your account and signs you out." if auth_enabled() else "."))
+with c.popover("Delete my account" if auth_enabled() else "Start again"):
+    st.markdown("This permanently deletes your account, profile, goals and check-ins, "
+                "and signs you out." if auth_enabled()
+                else "This permanently removes your profile, goals and check-ins.")
     if st.button("Delete everything", type="primary"):
-        get_store().delete(current_user())
         if auth_enabled():
-            st.session_state.clear()
-            st.logout()
+            get_store().delete_account(current_user())
+            sign_out()
+        get_store().delete(current_user())
         st.session_state["state"] = store.empty()
         st.rerun()

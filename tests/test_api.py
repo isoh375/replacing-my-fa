@@ -1,22 +1,24 @@
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from api import auth
 from api import main
-from fa import store
+from fa import accounts, explain, store
 
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(main, "STORE", store.MemoryStore())
-    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
-    return TestClient(main.app)
+    real = main.app.state.store
+    main.app.state.store = store.MemoryStore()
+    monkeypatch.delenv("FA_ACCOUNTS", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(accounts, "_throttle", accounts._Throttle())
+    yield TestClient(main.app)
+    main.app.state.store = real
 
 
 def answers(client) -> dict:
     a = client.get("/api/interview").json()["answers"]
-    a.update(age=30, monthly_income=5_000, monthly_expenses=2_500, cash_savings=5_000,
+    a.update(age=30, life_stage="settling", monthly_income=5_000, monthly_expenses=2_500, cash_savings=5_000,
              spend_mode="total", events=["home"], retire_age=62)
     return a
 
@@ -117,28 +119,111 @@ def test_export_import_and_delete(client):
                        ).status_code == 422
 
 
-def test_sign_in_keeps_users_apart(client, monkeypatch):
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client")
-
-    def fake_verify(token):
-        if token not in ("alice", "bob"):
-            raise HTTPException(401, "bad token")
-        return {"sub": token, "iss": "accounts.google.com"}
-
-    monkeypatch.setattr(auth, "verify", fake_verify)
+def test_accounts_keep_users_apart(client, monkeypatch):
+    assert client.post("/api/signup", json={"email": "a@x.sg", "password": "longenough"}
+                       ).status_code == 404            # accounts are off by default
+    monkeypatch.setenv("FA_ACCOUNTS", "1")
+    assert client.get("/api/config").json()["accounts"] is True
     assert client.get("/api/me").status_code == 401
-    assert client.get("/api/me", headers={"Authorization": "Bearer mallory"}).status_code == 401
+    assert client.get("/api/me", headers={"Authorization": "Bearer made-up"}).status_code == 401
 
-    alice = {"Authorization": "Bearer alice"}
-    bob = {"Authorization": "Bearer bob"}
-    client.post("/api/sample", headers=alice)
-    assert client.get("/api/me", headers=alice).json() == {
-        "user": "google:alice", "confirmed": True, "has_goals": True}
-    assert client.get("/api/me", headers=bob).json()["confirmed"] is False
-    assert client.get("/api/config").json()["google_client_id"] == "test-client"
+    alice = client.post("/api/signup", json={"email": "Alice@Example.com ", "password": "correct horse"})
+    assert alice.status_code == 200 and alice.json()["email"] == "alice@example.com"
+    bob = client.post("/api/signup", json={"email": "bob@example.com", "password": "battery staple"})
+    as_alice = {"Authorization": "Bearer " + alice.json()["token"]}
+    as_bob = {"Authorization": "Bearer " + bob.json()["token"]}
+
+    client.post("/api/sample", headers=as_alice)
+    me = client.get("/api/me", headers=as_alice).json()
+    assert me["email"] == "alice@example.com" and me["confirmed"] is True
+    assert client.get("/api/me", headers=as_bob).json()["confirmed"] is False
+
+    # signing in again gives a second session; signing out ends only that one
+    again = client.post("/api/signin", json={"email": "alice@example.com", "password": "correct horse"})
+    second = {"Authorization": "Bearer " + again.json()["token"]}
+    client.post("/api/signout", headers=second)
+    assert client.get("/api/me", headers=second).status_code == 401
+    assert client.get("/api/me", headers=as_alice).status_code == 200
+
+    wrong = client.post("/api/signin", json={"email": "alice@example.com", "password": "nope nope"})
+    assert wrong.status_code == 401 and "don't match" in wrong.json()["detail"]
+    taken = client.post("/api/signup", json={"email": "ALICE@example.com", "password": "another one"})
+    assert taken.status_code == 422
+
+
+def test_deleting_an_account_removes_everything(client, monkeypatch):
+    monkeypatch.setenv("FA_ACCOUNTS", "1")
+    s = client.post("/api/signup", json={"email": "c@example.com", "password": "longenough"}).json()
+    h = {"Authorization": "Bearer " + s["token"]}
+    client.post("/api/sample", headers=h)
+    assert client.delete("/api/me", headers=h).json() == {"ok": True}
+    assert client.get("/api/me", headers=h).status_code == 401
+    assert client.post("/api/signin", json={"email": "c@example.com", "password": "longenough"}
+                       ).status_code == 401
+
+
+def test_ask_is_off_without_a_key(client):
+    client.post("/api/sample")
+    assert client.get("/api/config").json()["ai"] is False
+    assert client.get("/api/ask").json()["enabled"] is False
+    r = client.post("/api/ask", json={"messages": [{"role": "user", "content": "Hi"}]})
+    assert r.status_code == 503
+
+
+def test_ask_streams_an_answer_from_the_fact_sheet(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(explain, "allowance", explain._Allowance())
+    seen = {}
+
+    def fake_ask(sheet, messages):
+        seen.update(sheet=sheet, messages=messages)
+        yield "Your home goal "
+        yield "is behind."
+
+    monkeypatch.setattr(explain, "ask", fake_ask)
+    assert client.post("/api/ask", json={"messages": [{"role": "user", "content": "Hi"}]}
+                       ).status_code == 409             # nothing to explain before the questions
+    client.post("/api/sample")
+    r = client.post("/api/ask", json={"messages": [{"role": "user", "content": "Why is my home goal behind?"}]})
+    assert r.status_code == 200 and r.text == "Your home goal is behind."
+    assert "Buy a home" in seen["sheet"] and "$4,800" in seen["sheet"]
+    assert seen["messages"] == [{"role": "user", "content": "Why is my home goal behind?"}]
+    assert client.post("/api/ask", json={"messages": []}).status_code == 422
+
+    monkeypatch.setenv("FA_AI_DAILY_LIMIT", "1")
+    assert client.post("/api/ask", json={"messages": [{"role": "user", "content": "And?"}]}
+                       ).status_code == 429
 
 
 def test_web_app_and_docs_are_served(client):
     assert client.get("/").status_code == 200
     assert client.get("/docs").status_code == 200
     assert client.get("/api/overview").headers["cache-control"] == "no-store"
+
+
+def test_take_home_salary_and_life_stage_on_the_profile(client):
+    client.post("/api/sample")
+    setup = client.get("/api/interview").json()
+    assert setup["answers"]["life_stage"] == "settling"
+    assert {s["key"] for s in setup["stages"]} >= {"starting", "nearing"}
+
+    p = client.put("/api/profile", json={"salary_basis": "net", "monthly_income": 4_000}).json()
+    assert p["monthly_income"] == 5_000 and p["derived"]["take_home"] == 4_000
+    assert client.put("/api/profile", json={"life_stage": "retired-ish"}).status_code == 422
+    assert client.put("/api/profile", json={"salary_basis": "weekly"}).status_code == 422
+    p = client.put("/api/profile", json={"life_stage": "family"}).json()
+    assert p["derived"]["stage"]["label"] == "Raising a family"
+    titles = [t["title"] for t in client.get("/api/overview").json()["todo"]]
+    assert "Check your cover and make a nomination" in titles
+
+
+def test_interview_preview_shows_the_stage(client):
+    a = answers(client)
+    a.update(salary_basis="net", monthly_income=4_000)
+    r = client.post("/api/interview/preview", json={"answers": a}).json()
+    assert r["stage"]["label"] == "Settling down"
+    assert r["profile"]["monthly_income"] == 5_000 and r["profile"]["take_home"] == 4_000
+    est = client.get("/api/interview/cpf-estimate",
+                     params={"age": 30, "monthly_income": 4_000, "salary_basis": "net"}).json()
+    assert est == client.get("/api/interview/cpf-estimate",
+                             params={"age": 30, "monthly_income": 5_000}).json()

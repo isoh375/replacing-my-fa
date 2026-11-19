@@ -11,9 +11,11 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
-      - key: GOOGLE_CLIENT_ID
-        sync: false
+      - key: FA_ACCOUNTS
+        value: "1"
       - key: DATABASE_URL
         sync: false
       - key: FA_ENCRYPTION_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
         sync: false

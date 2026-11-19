@@ -88,7 +88,8 @@ def test_new_users_start_blank_and_returning_users_see_their_figures():
 
 
 def test_required_answers():
-    assert d.missing(0, {"age": None}) == ["your age"]
+    assert d.missing(0, {"age": None}) == ["your age", "your stage of life"]
+    assert d.missing(0, {"age": 30, "life_stage": "starting"}) == []
     assert d.missing(1, {**ME, "monthly_expenses": None}) == ["your monthly spending"]
     assert d.missing(1, ME) == []
 
@@ -186,3 +187,47 @@ def test_rerun_updates_existing_goals_and_keeps_progress():
 
 def test_saved_state_has_a_profile_date():
     assert "profile_updated" in store.empty()
+
+
+def test_take_home_salary_is_stored_before_cpf():
+    from fa import cpf
+    assert cpf.take_home(30, 5_000) == 4_000                  # 20% employee CPF
+    assert cpf.gross_from_take_home(30, 4_000) == 5_000
+    assert cpf.gross_from_take_home(30, 9_000) == 9_000 + 0.2 * 8_000   # above the ceiling
+    for age, net in [(25, 2_500), (58, 6_000), (66, 12_000)]:
+        assert abs(cpf.take_home(age, cpf.gross_from_take_home(age, net)) - net) < 0.01
+
+    answers = {**ME, "salary_basis": "net", "monthly_income": 4_000,
+               "situation": "partner", "partner_income": 4_000}
+    p = d.profile_from_answers(answers, BASE)
+    assert p.monthly_income == 5_000 and p.partner_income == 5_000
+    assert p.salary_basis == "net"
+    back = d.initial_answers({**BASE, **{k: getattr(p, k) for k in
+                              ("age", "monthly_income", "partner_income", "salary_basis")}},
+                             confirmed=True)
+    assert back["salary_basis"] == "net" and back["monthly_income"] == 4_000
+
+
+def test_life_stage_shapes_the_goals_and_to_do_list():
+    from fa import goals as goal_engine
+    from fa.plan import build, todo
+    established = {**ME, "life_stage": "established", "wealth": False}
+    p = d.profile_from_answers(established, BASE)
+    assert p.life_stage == "established"
+    drafts = d.goals_from_answers(established, p, TODAY)
+    wealth = [g for g in drafts if g.kind == "wealth"]
+    assert wealth and "established" in wealth[0].details["why"]
+
+    starting = {**ME, "life_stage": "starting", "wealth": False}
+    assert not any(g.kind == "wealth" for g in d.goals_from_answers(starting, p, TODAY))
+
+    plan = build(p)
+    items = [goal_engine.assess(g, plan, TODAY) for g in drafts]
+    assert any(a.title == "Use your tax reliefs" for a in todo(plan, items))
+    assert all(set(s.events) <= set(d.EVENTS) for s in d.STAGES.values())
+
+
+def test_older_profiles_get_a_stage_from_their_age():
+    back = d.initial_answers({**BASE, "age": 50}, confirmed=True)
+    assert back["life_stage"] == "established"
+    assert d.stage_for_age(24) == "starting" and d.stage_for_age(60) == "nearing"

@@ -9,12 +9,14 @@ from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from fa import accounts, explain
 from fa import constants as c
+from fa import cpf
 from fa import discovery as d
 from fa import goals as goal_engine
 from fa import news, store
@@ -25,7 +27,6 @@ from fa.profile import ClientProfile
 from . import auth, service
 from .service import Context
 
-STORE = store.open_store()
 WEB = Path(__file__).resolve().parent.parent / "web"
 DISCLAIMER = ("Replacing My FA is a student portfolio project for education only. It is not "
               "financial advice, and its author is not a licensed financial adviser. Figures "
@@ -34,6 +35,12 @@ DISCLAIMER = ("Replacing My FA is a student portfolio project for education only
 
 app = FastAPI(title="Replacing My FA", version="1.0",
               description="Goals-first financial planning for Singapore. " + DISCLAIMER)
+app.state.store = store.open_store()
+
+
+def db():
+    """Where plans and accounts are kept (swapped for a memory store in tests)."""
+    return app.state.store
 
 
 def today() -> date:
@@ -41,12 +48,12 @@ def today() -> date:
 
 
 def ctx(user: str = Depends(auth.current_user)) -> Context:
-    return service.context(user, STORE.load(user), today())
+    return service.context(user, db().load(user), today())
 
 
 def saved(c_: Context) -> Context:
     """Save the plan and rebuild everything from it."""
-    STORE.save(c_.user, c_.state)
+    db().save(c_.user, c_.state)
     return service.context(c_.user, c_.state, today())
 
 
@@ -65,6 +72,8 @@ async def security_headers(request, call_next):
     })
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    else:   # the browser app: check for a newer version each time, so updates show at once
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
@@ -72,14 +81,54 @@ async def security_headers(request, call_next):
 
 @app.get("/api/config", tags=["account"])
 def config():
-    return {"google_client_id": auth.client_id(), "as_of": c.AS_OF, "disclaimer": DISCLAIMER,
-            "storage": STORE.where}
+    return {"accounts": accounts.enabled(), "ai": explain.enabled(), "as_of": c.AS_OF,
+            "disclaimer": DISCLAIMER, "storage": db().where}
+
+
+class Credentials(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=accounts.MAX_PASSWORD)
+
+
+def _session(user: str) -> dict:
+    return {"token": accounts.new_session(db(), user), "email": db().email_of(user)}
+
+
+def _accounts_on():
+    if not accounts.enabled():
+        raise HTTPException(404, "Accounts are switched off; everything is saved on this computer.")
+
+
+@app.post("/api/signup", tags=["account"])
+def sign_up(body: Credentials):
+    """Create an account and sign in. Returns a session token for the Authorization header."""
+    _accounts_on()
+    try:
+        return _session(accounts.sign_up(db(), body.email, body.password))
+    except accounts.AccountError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/signin", tags=["account"])
+def sign_in(body: Credentials):
+    _accounts_on()
+    try:
+        return _session(accounts.sign_in(db(), body.email, body.password))
+    except accounts.AccountError as e:
+        raise HTTPException(401, str(e))
+
+
+@app.post("/api/signout", tags=["account"])
+def sign_out(authorization: str | None = Header(default=None)):
+    if token := auth.bearer(authorization):
+        accounts.sign_out(db(), token)
+    return {"ok": True}
 
 
 @app.get("/api/me", tags=["account"])
 def me(c_: Context = Depends(ctx)):
-    return {"user": c_.user, "confirmed": c_.state["profile_confirmed"],
-            "has_goals": bool(c_.goals)}
+    return {"user": c_.user, "email": db().email_of(c_.user) if accounts.enabled() else None,
+            "confirmed": c_.state["profile_confirmed"], "has_goals": bool(c_.goals)}
 
 
 @app.get("/api/export", tags=["account"])
@@ -120,7 +169,11 @@ def sample(c_: Context = Depends(ctx)):
 
 @app.delete("/api/me", tags=["account"])
 def delete_me(user: str = Depends(auth.current_user)):
-    STORE.delete(user)
+    """Delete the plan. With accounts on, the account and its sessions go too."""
+    if accounts.enabled():
+        db().delete_account(user)
+    else:
+        db().delete(user)
     return {"ok": True}
 
 
@@ -131,7 +184,9 @@ def interview(c_: Context = Depends(ctx)):
     return {
         "steps": [{"title": t, "intro": i} for t, i in d.STEPS],
         "situations": d.SITUATIONS, "dependants": d.DEPENDANTS, "debt": d.DEBT,
-        "events": d.EVENTS, "lifestyles": d.LIFESTYLES,
+        "events": d.EVENTS, "lifestyles": d.LIFESTYLES, "salary_bases": d.SALARY_BASES,
+        "stages": [{"key": k, "label": s.label, "hint": s.hint, "focus": s.focus,
+                    "events": list(s.events)} for k, s in d.STAGES.items()],
         "risk_questions": [{"question": q, "options": o} for q, o in RISK_QUESTIONS],
         "categories": [{"key": k, "label": v.label, "kind": v.kind, "help": v.help}
                        for k, v in sp.CATEGORIES.items()],
@@ -161,8 +216,11 @@ def _drafts(c_: Context, answers: dict):
 def preview(body: Answers, c_: Context = Depends(ctx)):
     p, drafts = _drafts(c_, body.answers)
     r = service.r
+    stage = d.STAGES.get(p.life_stage)
     return {
-        "profile": {"monthly_income": r(p.monthly_income), "monthly_expenses": r(p.monthly_expenses),
+        "stage": stage and {"label": stage.label, "focus": stage.focus},
+        "profile": {"monthly_income": r(p.monthly_income), "take_home": r(cpf.take_home(p.age, p.monthly_income)),
+                    "monthly_expenses": r(p.monthly_expenses),
                     "liquid_assets": r(p.liquid_assets), "cpf_total": r(p.cpf_total)},
         "goals": [{"index": i, "kind": g.kind, "name": g.name, "target": r(g.target),
                    "year": g.year, "why": g.details.get("why", ""), "details": g.details,
@@ -172,8 +230,10 @@ def preview(body: Answers, c_: Context = Depends(ctx)):
 
 @app.get("/api/interview/cpf-estimate", tags=["interview"])
 def cpf_estimate(age: int, monthly_income: float, annual_bonus: float = 0,
-                 _: str = Depends(auth.current_user)):
+                 salary_basis: str = "gross", _: str = Depends(auth.current_user)):
     """Rough CPF balances for someone who doesn't know theirs."""
+    if salary_basis == "net":
+        monthly_income = cpf.gross_from_take_home(age, monthly_income)
     return {k: service.r(v) for k, v in d.estimate_cpf(age, monthly_income, annual_bonus).items()}
 
 
@@ -201,7 +261,8 @@ def get_profile(c_: Context = Depends(ready)):
 
 @app.put("/api/profile", tags=["profile"])
 def put_profile(changes: dict, c_: Context = Depends(ready)):
-    """Change any profile fields. Unknown fields are refused."""
+    """Change any profile fields. Unknown fields are refused. With salary_basis "net",
+    monthly_income and partner_income are read as take-home pay and stored before CPF."""
     fields = ClientProfile.__dataclass_fields__
     unknown = set(changes) - set(fields)
     if unknown:
@@ -211,10 +272,16 @@ def put_profile(changes: dict, c_: Context = Depends(ready)):
         p = ClientProfile(**profile)
         if not (18 <= int(p.age) <= 100) or len(p.risk_answers) != len(RISK_QUESTIONS):
             raise ValueError
+        if p.salary_basis not in d.SALARY_BASES or p.life_stage not in {"", *d.STAGES}:
+            raise ValueError
         if any(float(getattr(p, k)) < 0 for k, f in fields.items() if f.type in (float, int)):
             raise ValueError
     except (TypeError, ValueError):
         raise HTTPException(422, "Some of those values aren't valid.")
+    if p.salary_basis == "net":
+        for name in ("monthly_income", "partner_income"):
+            if name in changes:
+                profile[name] = cpf.gross_from_take_home(int(p.age), float(changes[name]))
     c_.state["profile"] = profile
     c_.state["profile_updated"] = today().isoformat()
     return service.profile_json(saved(c_))
@@ -398,6 +465,37 @@ def get_news(c_: Context = Depends(ready)):
         if cached[1]:
             out.append({"scheme": s.name, "headlines": cached[1]})
     return out
+
+
+# ---- Ask: plain-English explanations ------------------------------------------
+
+class Message(BaseModel):
+    role: str
+    content: str
+
+
+class Question(BaseModel):
+    messages: list[Message] = Field(max_length=100)
+
+
+@app.get("/api/ask", tags=["ask"])
+def ask_info(c_: Context = Depends(ready)):
+    return {"enabled": explain.enabled(), "suggestions": explain.SUGGESTIONS}
+
+
+@app.post("/api/ask", tags=["ask"])
+def ask(body: Question, c_: Context = Depends(ready)):
+    """Stream an answer as plain text. The model sees the plan's figures, never the email."""
+    if not explain.enabled():
+        raise HTTPException(503, "Explanations are switched off: set ANTHROPIC_API_KEY to turn them on.")
+    try:
+        messages = explain.clean([m.model_dump() for m in body.messages])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if not explain.allowance.take(c_.user):
+        raise HTTPException(429, "That's today's limit of questions. Please come back tomorrow.")
+    sheet = explain.facts(c_.plan, c_.assessments, today())
+    return StreamingResponse(explain.ask(sheet, messages), media_type="text/plain; charset=utf-8")
 
 
 # ---- The browser app ----------------------------------------------------------

@@ -13,7 +13,8 @@ import numpy as np
 
 from fa import constants as c
 from fa import goals as goal_engine
-from fa import invest, store
+from fa import cpf, invest, store
+from fa.discovery import STAGES
 from fa import spending as sp
 from fa.goals import Assessment, Goal
 from fa.plan import Plan, build, todo
@@ -58,6 +59,8 @@ def profile_json(ctx: Context) -> dict:
         "confirmed": ctx.state["profile_confirmed"],
         "updated": ctx.state["profile_updated"],
         "derived": {"take_home": r(pl.take_home), "net_worth": r(pl.net_worth),
+                    "partner_take_home": r(cpf.take_home(p.age, p.partner_income)),
+                    "stage": stage_json(p) or {"key": ""},
                     "household_income": r(p.household_income), "cpf_total": r(p.cpf_total),
                     "risk_label": pl.risk_label},
     }
@@ -77,6 +80,11 @@ def goal_json(a: Assessment) -> dict:
     }
 
 
+def stage_json(p: ClientProfile) -> dict | None:
+    s = STAGES.get(p.life_stage)
+    return s and {"key": p.life_stage, "label": s.label, "focus": s.focus}
+
+
 def overview(ctx: Context) -> dict:
     pl, items = ctx.plan, ctx.assessments
     money = goal_engine.budget(items, pl.take_home, ctx.profile.monthly_expenses)
@@ -85,6 +93,7 @@ def overview(ctx: Context) -> dict:
         "take_home": r(pl.take_home),
         "budget": {k: (v if isinstance(v, bool) else r(v)) for k, v in money.items()},
         "on_track": sum(a.status != "Behind" for a in items),
+        "stage": stage_json(ctx.profile),
         "goals": [goal_json(a) for a in items],
         "todo": [asdict(x) for x in todo(pl, items)] if items else [],
     }

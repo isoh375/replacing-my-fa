@@ -9,6 +9,10 @@ is stored depends on the environment:
 
 Set FA_ENCRYPTION_KEY to a Fernet key (see README) to encrypt each plan before
 it is written, so the database never holds anyone's finances in plain text.
+
+The same database also holds accounts (email and a scrypt hash of the password)
+and sign-in sessions (a SHA-256 hash of each session token). The rules for
+those live in fa/accounts.py; this module only stores them.
 """
 
 import json
@@ -26,7 +30,7 @@ from .profile import ClientProfile
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL_DB = ROOT / "data" / "app.db"
 LEGACY_PATH = ROOT / "data" / "my_plan.json"   # where single-user versions saved the plan
-LOCAL_USER = "local"                           # the one user when sign-in is switched off
+LOCAL_USER = "local"                           # the one user when accounts are switched off
 
 
 def empty() -> dict:
@@ -67,6 +71,8 @@ class MemoryStore:
 
     def __init__(self):
         self._plans: dict[str, str] = {}
+        self._users: dict[str, tuple[str, str]] = {}      # email -> (user id, password hash)
+        self._sessions: dict[str, tuple[str, str]] = {}   # token hash -> (user id, expiry)
 
     def load(self, user: str) -> dict:
         return _complete(json.loads(self._plans[user])) if user in self._plans else empty()
@@ -76,6 +82,32 @@ class MemoryStore:
 
     def delete(self, user: str) -> None:
         self._plans.pop(user, None)
+
+    def add_user(self, user: str, email: str, password_hash: str) -> bool:
+        if email in self._users:
+            return False
+        self._users[email] = (user, password_hash)
+        return True
+
+    def user_by_email(self, email: str) -> tuple[str, str] | None:
+        return self._users.get(email)
+
+    def email_of(self, user: str) -> str | None:
+        return next((e for e, (u, _) in self._users.items() if u == user), None)
+
+    def add_session(self, token_hash: str, user: str, expires: str) -> None:
+        self._sessions[token_hash] = (user, expires)
+
+    def session(self, token_hash: str) -> tuple[str, str] | None:
+        return self._sessions.get(token_hash)
+
+    def drop_session(self, token_hash: str) -> None:
+        self._sessions.pop(token_hash, None)
+
+    def delete_account(self, user: str) -> None:
+        self.delete(user)
+        self._users = {e: v for e, v in self._users.items() if v[0] != user}
+        self._sessions = {t: v for t, v in self._sessions.items() if v[0] != user}
 
 
 class SqlStore:
@@ -90,9 +122,14 @@ class SqlStore:
         self.where = "a database" if self.postgres else "this computer"
         self._lock = threading.Lock()
         with self._connect() as db:
-            db.cursor().execute(
-                "CREATE TABLE IF NOT EXISTS plans (user_id TEXT PRIMARY KEY, "
-                "data TEXT NOT NULL, updated_at TEXT NOT NULL)")
+            cur = db.cursor()
+            cur.execute("CREATE TABLE IF NOT EXISTS plans (user_id TEXT PRIMARY KEY, "
+                        "data TEXT NOT NULL, updated_at TEXT NOT NULL)")
+            cur.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, "
+                        "email TEXT NOT NULL UNIQUE, password TEXT NOT NULL, "
+                        "created_at TEXT NOT NULL)")
+            cur.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, "
+                        "user_id TEXT NOT NULL, expires_at TEXT NOT NULL)")
 
     def _connect(self):
         if self.postgres:
@@ -131,14 +168,55 @@ class SqlStore:
             "INSERT INTO plans (user_id, data, updated_at) VALUES (?, ?, ?) "
             "ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, "
             "updated_at = excluded.updated_at",
-            (user, self.cipher.seal(json.dumps(state)),
-             datetime.now(timezone.utc).isoformat()))
+            (user, self.cipher.seal(json.dumps(state)), _now()))
 
     def delete(self, user: str) -> None:
         if user == LOCAL_USER:     # keep an empty row so the old file isn't imported again
             self.save(user, empty())
         else:
             self._run("DELETE FROM plans WHERE user_id = ?", (user,))
+
+    def add_user(self, user: str, email: str, password_hash: str) -> bool:
+        """False if the email already has an account."""
+        if self.user_by_email(email):
+            return False
+        try:
+            self._run("INSERT INTO users (id, email, password, created_at) VALUES (?, ?, ?, ?)",
+                      (user, email, password_hash, _now()))
+        except Exception as e:      # a sign-up for the same email at the same moment
+            if type(e).__name__ == "IntegrityError":
+                return False
+            raise
+        return True
+
+    def user_by_email(self, email: str) -> tuple[str, str] | None:
+        row = self._run("SELECT id, password FROM users WHERE email = ?", (email,))
+        return (row[0], row[1]) if row else None
+
+    def email_of(self, user: str) -> str | None:
+        row = self._run("SELECT email FROM users WHERE id = ?", (user,))
+        return row[0] if row else None
+
+    def add_session(self, token_hash: str, user: str, expires: str) -> None:
+        self._run("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+                  (token_hash, user, expires))
+
+    def session(self, token_hash: str) -> tuple[str, str] | None:
+        row = self._run("SELECT user_id, expires_at FROM sessions WHERE token = ?", (token_hash,))
+        return (row[0], row[1]) if row else None
+
+    def drop_session(self, token_hash: str) -> None:
+        self._run("DELETE FROM sessions WHERE token = ?", (token_hash,))
+
+    def delete_account(self, user: str) -> None:
+        """The plan, every session and the account itself."""
+        self.delete(user)
+        self._run("DELETE FROM sessions WHERE user_id = ?", (user,))
+        self._run("DELETE FROM users WHERE id = ?", (user,))
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def ssl_context(url: str):
@@ -224,7 +302,8 @@ def sample(today: date) -> dict:
     spending = {"housing": 300, "groceries": 400, "transport": 250, "phone": 45,
                 "insurance": 150, "family": 400, "dining": 650, "shopping": 350,
                 "entertainment": 180, "subscriptions": 70, "travel": 200}
-    p = ClientProfile(age=28, married=True, partner_income=4_000, monthly_income=4_800,
+    p = ClientProfile(age=28, married=True, life_stage="settling",
+                      partner_income=4_000, monthly_income=4_800,
                       annual_bonus=4_800, monthly_expenses=sum(spending.values()),
                       spending=spending, cash_savings=24_000,
                       investments=12_000, cpf_oa=38_000, cpf_sa=11_000, cpf_ma=14_000,
