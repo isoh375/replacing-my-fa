@@ -1,10 +1,12 @@
 # Replacing My FA
 
-A web app that does the core jobs of a Singapore financial adviser (FA): you answer a
-fact-find, and it works out your goals and protection gaps, projects your CPF, plans
+A web app that does the core jobs of a Singapore financial adviser (FA). You start
+with a conversation with an AI adviser, the way you would with a human one: it gets to
+know you, works out with you what your goals should be, and sets up your plan once you
+accept. The app then works out your goals and protection gaps, projects your CPF, plans
 your investments, reviews your spending, and tells you which government schemes apply
-to you. Each person signs up with an email and password and keeps their own plan, and
-can ask an AI to explain it in plain English.
+to you. The chat stays available to explain the plan and to update it when life
+changes. Each person signs up with an email and password and keeps their own plan.
 
 It comes in two front ends over one Python engine:
 
@@ -20,12 +22,13 @@ figure is worked out, and puts a dollar figure on what adviser fees cost over a 
 
 ## How you use it
 
-1. **Answer a few questions first.** Before any page opens, a short interview asks
-   about you, your money and your life, and works your goals out from the answers.
-   You are never asked to list goals cold, and you never have to visit several pages
-   to fill things in. Afterwards everything you entered can be viewed and changed on
-   the Profile, Spending and Goals pages, and your balances become your first
-   check-in on the Tracker. See the framework below.
+1. **Talk it through first.** Before any page opens, you chat with the adviser about
+   your situation, your money and what you want from life. It suggests goals that fit
+   and proposes your plan as a card listing every figure; nothing is saved until you
+   accept. If you'd rather fill in a form, or the AI is switched off, a short guided
+   interview does the same job (see the framework below). Either way, everything can
+   be viewed and changed afterwards on the Profile, Spending and Goals pages, and your
+   balances become your first check-in on the Tracker.
 2. **Learn what it takes.** Your plan explains each goal: what you need to know, how
    much to put aside each month, where to keep the money given how soon you need it,
    and which schemes help. It also tells you whether you can afford all your goals at
@@ -35,9 +38,10 @@ figure is worked out, and puts a dollar figure on what adviser fees cost over a 
    less on each want to see what it frees up for your goals and your retirement.
 4. **Track your progress.** The Tracker takes a monthly check-in of your balances and
    shows your net worth over time and how each goal is keeping pace.
-5. **Ask about it.** The Ask page explains your plan in plain English and answers
-   follow-up questions, such as "why is my home goal behind?" or "which goal should I
-   fund first?". See below.
+5. **Come back to the adviser.** The Your adviser page explains your plan in plain
+   English, answers questions such as "why is my home goal behind?", and, when you
+   tell it something has changed ("I got a pay rise"), proposes an update for you to
+   accept or decline. The last accepted change can be undone. See below.
 
 The welcome screen also offers a sample client with six months of history, for
 looking around without entering anything.
@@ -104,28 +108,42 @@ language model, so the app runs offline with no API key.
 | Investment planning | A five-question risk profile, a three-fund model portfolio, 2,000 Monte Carlo paths towards your retirement target, and the monthly amount that gives a 3-in-4 chance of reaching it. |
 | Keeping you informed | Rules match you to schemes such as BTO flats, the Enhanced CPF Housing Grant, SRS and CPF top-ups, explain why in your own numbers, and pull the past month's headlines on each. |
 | The annual review | An ordered to-do list on the Home page. |
-| Explaining it all | The Ask page: Claude, an AI model, explains the plan and answers questions about it, using only the figures the app has worked out. |
+| The conversation | Your adviser: Claude, an AI model, sets up and updates the plan with you through proposals you accept, and explains it using only the figures the app has worked out. |
 
-## Plain-English explanations
+## The AI adviser
 
-An adviser's real value is often the conversation: what the numbers mean for you and
-what would change them. The Ask page provides that with Claude (Anthropic's model,
-`claude-opus-5-5` by default), but the calculators stay in charge:
+An adviser's real value is the conversation: understanding your life, deciding with you
+what matters most, and explaining what the numbers mean. Your adviser provides that
+with Claude (Anthropic's model, `claude-opus-5-5` by default), but the calculators stay
+in charge and you stay in control:
 
-- **The app works out every figure; the model only explains.** Each question is sent
-  with a fact sheet built by `fa/explain.py` from the same engines every page uses:
-  your profile, spending and 50/30/20 check, goals and their status, protection gaps,
-  CPF projection, retirement simulation, matched schemes and the to-do list.
-- **It is told to stay within that sheet.** It must not invent figures or rules, must
-  say when a question isn't covered and point to the page that is, must not recompute
-  projections, and must not name products, funds or insurers.
+- **The model talks; the app calculates.** The model never works out a figure. It
+  changes the plan only through one tool, `propose_changes`, which takes profile
+  figures and goals to add, change or remove. `fa/advisor.py` checks each proposal
+  with the same rules as the app's forms (`fa/edits.py`), costs it with the same
+  engines every page uses, and sends the results back to the model so it can explain
+  them.
+- **Nothing is saved until you accept.** Each proposal appears as a card listing
+  exactly what will change, written by the app rather than the model, and what it
+  does to your plan: take-home pay, money left over, what your goals need, your
+  chance of reaching your retirement target. Accepting checks it again against your
+  plan as it is now. The last accepted change can be undone, unless you have changed
+  the plan since.
+- **It answers from your figures.** Once your plan is set up, each message is sent
+  with a fact sheet built by `fa/explain.py`: your profile, spending and 50/30/20
+  check, goals and their status, protection gaps, CPF projection, retirement
+  simulation, matched schemes and the to-do list. The model is told not to invent
+  figures or rules, to say when something isn't covered and point to the page that
+  is, and not to name products, funds or insurers.
 - **Privacy.** The fact sheet and the conversation are sent to Anthropic's API; email
-  addresses and account ids are not. The page says so next to the question box.
-- **Cost control.** Each person can ask 40 questions a day (`FA_AI_DAILY_LIMIT`), each
-  question is capped at 4,000 characters, and follow-ups reuse a cached fact sheet.
-- **Off by default.** Without `ANTHROPIC_API_KEY` the page says it is switched off and
-  everything else works as before. The tests replace the model with a stand-in, so
-  they run offline and cost nothing.
+  addresses and account ids are not. The conversation is saved with your plan, so it
+  is encrypted with it when `FA_ENCRYPTION_KEY` is set, and deleted with it.
+- **Cost control.** Each person can send 40 messages a day (`FA_AI_DAILY_LIMIT`), each
+  capped at 4,000 characters, and each reply reuses a cached copy of the instructions.
+- **Off by default.** Without `ANTHROPIC_API_KEY` the app sets up plans with the
+  guided interview, the chat says it is switched off, and everything else works as
+  before. The tests replace the model with a scripted stand-in, so they run offline
+  and cost nothing.
 
 ## Run it on your own computer
 
@@ -157,7 +175,7 @@ blocked. Start them through Python instead: `python -m streamlit run app.py`,
 | `FA_ACCOUNTS=1` | Turns on email and password accounts. Without it there is one local user, which suits your own computer. |
 | `DATABASE_URL` | A shared Postgres database (Supabase, Neon or any other). Without it, plans and accounts go to `data/app.db`. |
 | `FA_ENCRYPTION_KEY` | Encrypts each plan before it is written, so the database never holds anyone's finances in plain text. |
-| `ANTHROPIC_API_KEY` | Turns on the Ask page. `FA_AI_MODEL` and `FA_AI_DAILY_LIMIT` change the model and the daily allowance. |
+| `ANTHROPIC_API_KEY` | Turns on the AI adviser. `FA_AI_MODEL` and `FA_AI_DAILY_LIMIT` change the model and the daily allowance. |
 | `FA_NO_DISK=1` | Keeps plans in memory only, for demos. |
 
 The web app reads these from the environment (or `.env`, with `--env-file .env`); the
@@ -199,7 +217,7 @@ delete their account and everything in it, from the Profile page.
 
 ```
 api/
-  main.py         FastAPI routes: interview, profile, goals, spending, tracker, analysis
+  main.py         FastAPI routes: chat, interview, profile, goals, spending, tracker, analysis
   service.py      Turns a saved plan into the JSON each screen needs
   auth.py         Works out who is calling from their session token
 web/              The browser app: React and Plotly as ES modules, no build step
@@ -222,7 +240,9 @@ fa/
   goals.py        Reads goals from text, costs them, assesses progress
   store.py        Plans, accounts and sessions in SQLite or Postgres, plans optionally encrypted
   accounts.py     Sign-up, sign-in and sessions: password hashing, expiry, lockout
-  explain.py      The fact sheet and instructions for the Ask page, and the Claude API call
+  advisor.py      The AI adviser: instructions, the propose_changes tool, accept and undo
+  edits.py        The rules for changing a profile or a goal, shared by the forms and the chat
+  explain.py      The fact sheet the AI adviser is given, and its on switch and daily limit
 tests/            Checks against published figures, hand-worked cases, the API and storage
 ```
 
@@ -266,8 +286,9 @@ All figures were checked on 10 November 2026 and live in `fa/constants.py`.
   ignored, which makes the shortfall conservative.
 - Self-employed people, permanent residents in their first two years, and pensions
   are not handled.
-- Answers on the Ask page come from a language model. They are told to use only the
-  app's figures, but they can still be wrong or incomplete, and the page says so.
+- The adviser's replies come from a language model. It is told to use only the app's
+  figures, and every change it suggests is checked and shown to you before it is
+  saved, but its explanations can still be wrong or incomplete, and the page says so.
 - In the Streamlit app, refreshing the page signs you out, because Streamlit keeps no
   cookie for its own sign-in. The web app keeps you signed in for 30 days.
 

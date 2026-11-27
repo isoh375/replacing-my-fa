@@ -37,6 +37,9 @@ if not state["profile_confirmed"]:
     # Nothing else opens until the user has told the app about themselves.
     gate("views/onboarding.py", "Welcome", ":material/waving_hand:")
 
+if notice := st.session_state.pop("chat_notice", None):    # e.g. a change accepted in the chat
+    st.toast(notice, icon=":material/check:")
+
 # Rebuild everything from the saved state on each run, so every page agrees.
 profile = store.profile_of(state)
 goals = store.goals_of(state)
@@ -49,10 +52,10 @@ st.session_state["assessments"] = [goal_engine.assess(g, plan, date.today()) for
 
 pages = st.navigation({
     "Your money": [
+        st.Page("views/adviser.py", title="Your adviser", icon=":material/forum:"),
         st.Page("views/dashboard.py", title="Home", icon=":material/home:", default=True),
         st.Page("views/goals.py", title="Goals", icon=":material/flag:"),
         st.Page("views/roadmap.py", title="Your plan", icon=":material/map:"),
-        st.Page("views/ask.py", title="Ask about your plan", icon=":material/forum:"),
         st.Page("views/spending.py", title="Spending", icon=":material/receipt_long:"),
         st.Page("views/tracker.py", title="Tracker", icon=":material/monitoring:"),
         st.Page("views/profile.py", title="Profile", icon=":material/person:"),

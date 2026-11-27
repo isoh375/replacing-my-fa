@@ -4,6 +4,7 @@ Run locally with:  uvicorn api.main:app --reload
 Interactive docs:  http://localhost:8000/docs
 """
 
+import json
 import time
 from dataclasses import asdict
 from datetime import date
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from fa import accounts, explain
+from fa import accounts, advisor, edits, explain
 from fa import constants as c
 from fa import cpf
 from fa import discovery as d
@@ -263,26 +264,10 @@ def get_profile(c_: Context = Depends(ready)):
 def put_profile(changes: dict, c_: Context = Depends(ready)):
     """Change any profile fields. Unknown fields are refused. With salary_basis "net",
     monthly_income and partner_income are read as take-home pay and stored before CPF."""
-    fields = ClientProfile.__dataclass_fields__
-    unknown = set(changes) - set(fields)
-    if unknown:
-        raise HTTPException(422, "Unknown fields: " + ", ".join(sorted(unknown)))
-    profile = {**c_.state["profile"], **changes}
     try:
-        p = ClientProfile(**profile)
-        if not (18 <= int(p.age) <= 100) or len(p.risk_answers) != len(RISK_QUESTIONS):
-            raise ValueError
-        if p.salary_basis not in d.SALARY_BASES or p.life_stage not in {"", *d.STAGES}:
-            raise ValueError
-        if any(float(getattr(p, k)) < 0 for k, f in fields.items() if f.type in (float, int)):
-            raise ValueError
-    except (TypeError, ValueError):
-        raise HTTPException(422, "Some of those values aren't valid.")
-    if p.salary_basis == "net":
-        for name in ("monthly_income", "partner_income"):
-            if name in changes:
-                profile[name] = cpf.gross_from_take_home(int(p.age), float(changes[name]))
-    c_.state["profile"] = profile
+        c_.state["profile"] = edits.changed_profile(c_.state["profile"], changes)
+    except edits.EditError as e:
+        raise HTTPException(422, str(e))
     c_.state["profile_updated"] = today().isoformat()
     return service.profile_json(saved(c_))
 
@@ -309,9 +294,10 @@ class NewGoal(BaseModel):
 def add_goal(body: NewGoal, c_: Context = Depends(ready)):
     if body.kind not in goal_engine.KINDS:
         raise HTTPException(422, "Unknown kind of goal.")
-    if body.kind in goal_engine.ONE_ONLY and any(g.kind == body.kind for g in c_.goals):
-        raise HTTPException(409, "You already have that goal.")
-    goal = goal_engine.default_goal(body.kind, c_.profile, today())
+    try:
+        goal = edits.new_goal(body.kind, c_.profile, today(), c_.goals)
+    except edits.EditError as e:
+        raise HTTPException(409, str(e))
     store.set_goals(c_.state, c_.goals + [goal])
     return service.overview(saved(c_))
 
@@ -333,28 +319,7 @@ def change_goal(goal_id: str, body: GoalChange, c_: Context = Depends(ready)):
     goal = next((g for g in c_.goals if g.id == goal_id), None)
     if not goal:
         raise HTTPException(404, "No such goal.")
-    p, year_now = c_.profile, today().year
-    ch = body.model_dump(exclude_none=True)
-    if "name" in ch and ch["name"].strip():
-        goal.name = ch["name"].strip()
-    if "monthly" in ch:
-        goal.monthly = ch["monthly"]
-    if goal.kind == "retirement":
-        age = max(p.age + 1, ch.get("retire_age", goal.details["retire_age"]))
-        goal.details.update(retire_age=age, income=ch.get("income", goal.details["income"]))
-        goal.year = year_now + age - p.age
-    elif goal.kind != "protect":
-        if "year" in ch:
-            goal.year = max(year_now + 1, min(year_now + 60, ch["year"]))
-        if "saved" in ch and goal.kind != "emergency":
-            goal.saved = ch["saved"]
-        if goal.kind == "home":
-            goal.details["price"] = ch.get("price", goal.details["price"])
-            goal.details["renovation"] = ch.get("renovation", goal.details["renovation"])
-            goal.target = goal_engine.home_target(goal.details["price"], goal.details["renovation"],
-                                                  goal_engine.housing_grant(p))
-        elif "target" in ch:
-            goal.target = ch["target"]
+    edits.change_goal(goal, body.model_dump(exclude_none=True), c_.profile, today())
     store.set_goals(c_.state, c_.goals)
     return service.overview(saved(c_))
 
@@ -467,35 +432,83 @@ def get_news(c_: Context = Depends(ready)):
     return out
 
 
-# ---- Ask: plain-English explanations ------------------------------------------
+# ---- The adviser chat ------------------------------------------------------------
 
-class Message(BaseModel):
-    role: str
-    content: str
-
-
-class Question(BaseModel):
-    messages: list[Message] = Field(max_length=100)
-
-
-@app.get("/api/ask", tags=["ask"])
-def ask_info(c_: Context = Depends(ready)):
-    return {"enabled": explain.enabled(), "suggestions": explain.SUGGESTIONS}
+def chat_json(c_: Context) -> dict:
+    setting_up = not c_.state["profile_confirmed"]
+    return {"enabled": explain.enabled(), "setting_up": setting_up,
+            "greeting": advisor.GREETING if setting_up else advisor.WELCOME_BACK,
+            "suggestions": [] if setting_up else advisor.SUGGESTIONS,
+            "messages": advisor.conversation(c_.state), "can_undo": advisor.can_undo(c_.state),
+            "max_chars": explain.MAX_CHARS}
 
 
-@app.post("/api/ask", tags=["ask"])
-def ask(body: Question, c_: Context = Depends(ready)):
-    """Stream an answer as plain text. The model sees the plan's figures, never the email."""
+@app.get("/api/chat", tags=["chat"])
+def get_chat(c_: Context = Depends(ctx)):
+    """The conversation so far. Works before setup, since the chat is how setup can happen."""
+    return chat_json(c_)
+
+
+class Say(BaseModel):
+    message: str = Field(min_length=1, max_length=explain.MAX_CHARS)
+
+
+@app.post("/api/chat", tags=["chat"])
+def say(body: Say, c_: Context = Depends(ctx)):
+    """Send a message. The reply streams back as JSON lines: {"type": "text", "text"},
+    {"type": "proposal", "proposal"} and {"type": "error", "text"}. A proposal changes
+    nothing until it is accepted. The model sees the plan's figures, never the email."""
     if not explain.enabled():
-        raise HTTPException(503, "Explanations are switched off: set ANTHROPIC_API_KEY to turn them on.")
-    try:
-        messages = explain.clean([m.model_dump() for m in body.messages])
-    except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(503, "The adviser is switched off: set ANTHROPIC_API_KEY to turn it on.")
+    if not body.message.strip():
+        raise HTTPException(422, "Please write a message.")
     if not explain.allowance.take(c_.user):
-        raise HTTPException(429, "That's today's limit of questions. Please come back tomorrow.")
-    sheet = explain.facts(c_.plan, c_.assessments, today())
-    return StreamingResponse(explain.ask(sheet, messages), media_type="text/plain; charset=utf-8")
+        raise HTTPException(429, "That's today's limit of messages. Please come back tomorrow.")
+    state, user = c_.state, c_.user
+
+    def events():
+        try:
+            for event in advisor.respond(state, body.message.strip(), today()):
+                yield json.dumps(event) + "\n"
+        finally:      # keep any edits made on other pages meanwhile; add only the conversation
+            latest = db().load(user)
+            latest["chat"] = state["chat"]
+            db().save(user, latest)
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
+
+
+def _decided(c_: Context, action) -> dict:
+    try:
+        prop = action()
+    except edits.EditError as e:
+        raise HTTPException(409, str(e))
+    c_ = saved(c_)
+    return {"proposal": advisor.public(prop), **chat_json(c_)}
+
+
+@app.post("/api/chat/proposals/{pid}/accept", tags=["chat"])
+def accept_proposal(pid: str, c_: Context = Depends(ctx)):
+    """Save a proposed change, checked again against the plan as it is now."""
+    return _decided(c_, lambda: advisor.accept(c_.state, pid, today()))
+
+
+@app.post("/api/chat/proposals/{pid}/decline", tags=["chat"])
+def decline_proposal(pid: str, c_: Context = Depends(ctx)):
+    return _decided(c_, lambda: advisor.decline(c_.state, pid))
+
+
+@app.post("/api/chat/undo", tags=["chat"])
+def undo_proposal(c_: Context = Depends(ctx)):
+    """Put the plan back as it was before the last accepted proposal."""
+    return _decided(c_, lambda: advisor.undo(c_.state))
+
+
+@app.delete("/api/chat", tags=["chat"])
+def clear_chat(c_: Context = Depends(ctx)):
+    """Start a new conversation. The plan is kept."""
+    advisor.clear(c_.state)
+    return chat_json(saved(c_))
 
 
 # ---- The browser app ----------------------------------------------------------

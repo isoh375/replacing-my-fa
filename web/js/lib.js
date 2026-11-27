@@ -64,22 +64,28 @@ function failure(res, data) {
   return new ApiError(message, res.status);
 }
 
-// POST and read the answer as it arrives, calling onText with everything so far.
-export async function stream(path, body, onText) {
+// POST and read a reply that arrives as JSON lines, calling onEvent with each one.
+export async function streamLines(path, body, onEvent) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`/api${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   if (!res.ok) throw failure(res, await res.json().catch(() => null));
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  let text = "";
+  let buffer = "";
+  const flush = (all) => {
+    const lines = buffer.split("\n");
+    buffer = all ? "" : lines.pop();
+    for (const line of lines) if (line.trim()) onEvent(JSON.parse(line));
+  };
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    text += decoder.decode(value, { stream: true });
-    onText(text);
+    buffer += decoder.decode(value, { stream: true });
+    flush(false);
   }
-  return text + decoder.decode();
+  buffer += decoder.decode();
+  flush(true);
 }
 
 // Load something from the API, with a way to reload or replace it.

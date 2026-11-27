@@ -1,14 +1,13 @@
-"""Plain-English explanations of a plan, written by Claude from the app's own figures.
+"""What the AI is told about a plan, and the switches that control it.
 
 The calculators stay the source of truth. Every figure the model may use is
-worked out by the `fa` package and handed to it as a fact sheet (`facts`), and
-the instructions tell it to use only those figures, to say when something
-isn't covered, and not to recommend specific products. So it explains the
-plan; it doesn't make a new one.
+worked out by the `fa` package and handed to it as a fact sheet (`facts`).
+The adviser chat that uses it is in fa/advisor.py.
 
-Switched on by setting ANTHROPIC_API_KEY. Without it, the app works as before
-and the Ask page says the feature is off. FA_AI_MODEL changes the model, and
-FA_AI_DAILY_LIMIT caps how many questions each person can ask a day.
+Switched on by setting ANTHROPIC_API_KEY. Without it, the app works as before:
+the guided questions set up the plan and the chat says it is off. FA_AI_MODEL
+changes the model, and FA_AI_DAILY_LIMIT caps how many messages each person can
+send a day.
 
 What is sent: the fact sheet (age, money figures, goals with their names and
 the answers they came from, and the app's results) and the conversation.
@@ -18,7 +17,6 @@ Email addresses and account ids are never sent.
 import os
 import threading
 from datetime import date
-from typing import Iterator
 
 from . import constants as c
 from . import goals as goal_engine
@@ -28,39 +26,6 @@ from .plan import Plan, todo
 MODEL = "claude-opus-5-5"
 MAX_MESSAGES = 30
 MAX_CHARS = 4_000
-
-SUGGESTIONS = [
-    "Explain my plan in plain English.",
-    "Which goal should I fund first, and why?",
-    "Am I on track for retirement? What would change that?",
-    "Where could my spending give me the most room?",
-]
-
-SYSTEM = f"""You are the explainer inside Replacing My FA, a goals-first financial planning \
-app for people in Singapore. The app has already done the planning. Your job is to explain \
-this person's plan in plain English, the way a good, honest financial adviser would across \
-the table, and to answer their follow-up questions about it.
-
-How to answer:
-- Use only the figures in the fact sheet below. Never invent a figure, rate or rule. If a \
-question needs something the fact sheet doesn't have, say so plainly and, where it helps, \
-name the app page that covers it (Home, Goals, Your plan, Spending, Tracker, Profile, \
-Protection, CPF and retirement, Investing, Schemes and news).
-- You may do simple arithmetic on the figures (differences, monthly to yearly). Show it \
-briefly, and keep the app's own results as they are: don't recompute projections, \
-simulations or CPF figures.
-- Explain why, not just what: what each number means for them and what would move it.
-- Don't recommend specific products, funds, insurers or banks. Talk about kinds of things \
-(term cover, a low-cost index fund, a high-yield savings account) as the app does.
-- Write for someone with no finance background. Short paragraphs or a short list, in \
-Singapore dollars written like $1,200. Aim for under 250 words unless they ask for more.
-- If they ask about something unrelated to their finances or this plan, say briefly that \
-you can only help with their plan.
-- The app is a student portfolio project, not licensed financial advice. Say so once if \
-they ask what to buy or whether to act on something, not in every answer.
-
-The fact sheet's figures were worked out on {c.AS_OF} rules; amounts are monthly unless \
-it says otherwise, and goal targets are in today's dollars."""
 
 
 def enabled() -> bool:
@@ -212,8 +177,8 @@ def clean(messages: list) -> list[dict]:
         role, text = m.get("role"), str(m.get("content") or "").strip()
         if role not in ("user", "assistant") or not text:
             continue
-        if len(text) > MAX_CHARS:
-            raise ValueError(f"Please keep each question under {MAX_CHARS:,} characters.")
+        if role == "user" and len(text) > MAX_CHARS:
+            raise ValueError(f"Please keep each message under {MAX_CHARS:,} characters.")
         if out and out[-1]["role"] == role:
             out[-1]["content"] += "\n\n" + text
         else:
@@ -223,37 +188,3 @@ def clean(messages: list) -> list[dict]:
     if not out or out[-1]["role"] != "user":
         raise ValueError("Please ask a question.")
     return out
-
-
-def ask(fact_sheet: str, messages: list[dict]) -> Iterator[str]:
-    """Stream the answer as text. Problems come back as a sentence, never an exception."""
-    import anthropic
-
-    try:
-        client = anthropic.Anthropic()
-        with client.beta.messages.stream(
-            model=model(),
-            max_tokens=8_000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",                  # if one model declines, another answers
-            output_config={"effort": "medium"},
-            system=[{"type": "text", "text": SYSTEM},
-                    {"type": "text", "text": "FACT SHEET\n\n" + fact_sheet}],
-            cache_control={"type": "ephemeral"},  # follow-up questions reuse the fact sheet
-            messages=messages,
-        ) as stream:
-            for text in stream.text_stream:
-                yield text
-            final = stream.get_final_message()
-        if final.stop_reason == "refusal":
-            yield "\n\nSorry, I can't help with that one. Try asking about your plan."
-        elif final.stop_reason == "max_tokens":
-            yield "\n\n(That answer was cut short. Ask me to carry on.)"
-    except anthropic.AuthenticationError:
-        yield "The AI isn't set up correctly: its API key was refused."
-    except anthropic.RateLimitError:
-        yield "The AI is busy right now. Please try again in a minute."
-    except anthropic.APIConnectionError:
-        yield "Couldn't reach the AI service. Check the connection and try again."
-    except anthropic.APIStatusError as e:
-        yield f"The AI service had a problem ({e.status_code}). Please try again later."

@@ -12,21 +12,23 @@ import { Cpf } from "./pages/cpf.js";
 import { Investing } from "./pages/investing.js";
 import { Schemes } from "./pages/schemes.js";
 import { Welcome, Interview } from "./pages/interview.js";
-import { Ask } from "./pages/ask.js";
+import { Chat } from "./pages/chat.js";
 
 const PAGES = {
-  home: ["Home", Home], goals: ["Goals", Goals], plan: ["Your plan", YourPlan],
-  ask: ["Ask about your plan", Ask], spending: ["Spending", Spending], tracker: ["Tracker", Tracker], profile: ["Profile", Profile],
+  chat: ["Your adviser", Chat], home: ["Home", Home], goals: ["Goals", Goals], plan: ["Your plan", YourPlan], spending: ["Spending", Spending], tracker: ["Tracker", Tracker], profile: ["Profile", Profile],
   protection: ["Protection", Protection], cpf: ["CPF and retirement", Cpf],
   investing: ["Investing", Investing], schemes: ["Schemes and news", Schemes],
 };
 const SECTIONS = [
-  ["Your money", ["home", "goals", "plan", "ask", "spending", "tracker", "profile"]],
+  ["Your money", ["chat", "home", "goals", "plan", "spending", "tracker", "profile"]],
   ["The working", ["protection", "cpf", "investing", "schemes"]],
 ];
 
 function useRoute() {
-  const read = () => (window.location.hash.replace(/^#\/?/, "") || "home").split("?")[0];
+  const read = () => {
+    const page = (window.location.hash.replace(/^#\/?/, "") || "home").split("?")[0];
+    return page === "ask" ? "chat" : page;      // the chat replaced the Ask page
+  };
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const onChange = () => { setRoute(read()); window.scrollTo(0, 0); };
@@ -134,7 +136,8 @@ function App() {
   const [error, setError] = useState(null);
   const [flash, setFlash] = useState(null);
 
-  const refreshMe = useCallback(() => api("/me").then(setMe, setError), []);
+  // A 401 means the saved session has ended; onLost already shows the sign-in form.
+  const refreshMe = useCallback(() => api("/me").then(setMe, (e) => { if (e.status !== 401) setError(e); }), []);
 
   useEffect(() => {
     auth.onLost(() => { setSignedIn(false); setMe(null); });
@@ -158,6 +161,14 @@ function App() {
 
   const finished = (message) => { setFlash(message); refreshMe().then(() => go("home")); };
   if (!me.confirmed) {
+    if (route === "chat") {
+      return html`<main class="centre">
+        <p><button class="link" onClick=${() => go("home")}>← Back</button></p>
+        <${Chat} setup=${true} onFinished=${finished} />
+        <p class="muted">Prefer a form? <button class="link" onClick=${() => go("interview")}>Answer the questions instead</button>.</p>
+        <p class="disclaimer">${config.disclaimer}</p>
+      </main>`;
+    }
     return route === "interview"
       ? html`<main class="centre"><${Interview} first=${true} onDone=${finished} onCancel=${() => go("home")} /></main>`
       : html`<${Welcome} config=${config} onSample=${() => api("/sample", { method: "POST" })

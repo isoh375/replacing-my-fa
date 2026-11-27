@@ -12,20 +12,24 @@ export function Welcome({ config, onSample }) {
     <p>A financial adviser starts by getting to know you: your situation, your money and what
       you want from life. So does this app, except it shows its working and earns no commission.</p>
     <div class="grid cols-3" style=${{ margin: "1.5rem 0" }}>
-      <div class="card"><h3>1. Tell it about you</h3>
-        <p>About ten minutes of questions on your situation, your money and your plans. You
-          don't need a list of goals; the app works them out with you.</p></div>
+      <div class="card"><h3>1. Talk it through</h3>
+        <p>${config.ai
+          ? "Chat with the adviser about your situation, your money and what you want from life. It suggests goals that fit, and sets up your plan once you accept."
+          : "About ten minutes of questions on your situation, your money and your plans. You don't need a list of goals; the app works them out with you."}</p></div>
       <div class="card"><h3>2. See your plan</h3>
         <p>For each goal: what it costs, how much to put aside each month, where to keep the
           money, and which schemes help. Plus where you could spend less.</p></div>
       <div class="card"><h3>3. Keep it up to date</h3>
-        <p>Everything you entered can be viewed and changed later. Check in once a month to
-          track your net worth and your goals.</p></div>
+        <p>See and change everything on the app's pages, or tell the adviser what has
+          changed. Check in once a month to track your net worth and your goals.</p></div>
     </div>
     <p><strong>Have these to hand if you can:</strong> your payslip, your bank app's spending
       summary, and the CPF app. Rough figures are fine.</p>
     <div class="row">
-      <button class="primary" onClick=${() => go("interview")}>Get started →</button>
+      ${config.ai
+        ? html`<button class="primary" onClick=${() => go("chat")}>Talk to the adviser →</button>
+          <button onClick=${() => go("interview")}>Answer questions instead</button>`
+        : html`<button class="primary" onClick=${() => go("interview")}>Get started →</button>`}
       <button disabled=${busy} onClick=${() => { setBusy(true); onSample(); }}>
         Explore with a sample client</button>
     </div>

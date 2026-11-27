@@ -1,8 +1,10 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
 from api import main
-from fa import accounts, explain, store
+from fa import accounts, advisor, explain, store
 
 
 @pytest.fixture
@@ -162,37 +164,71 @@ def test_deleting_an_account_removes_everything(client, monkeypatch):
                        ).status_code == 401
 
 
-def test_ask_is_off_without_a_key(client):
-    client.post("/api/sample")
+def test_chat_is_off_without_a_key(client):
+    chat = client.get("/api/chat").json()            # open before setup: it's one way to set up
+    assert chat["enabled"] is False and chat["setting_up"] is True and chat["messages"] == []
     assert client.get("/api/config").json()["ai"] is False
-    assert client.get("/api/ask").json()["enabled"] is False
-    r = client.post("/api/ask", json={"messages": [{"role": "user", "content": "Hi"}]})
-    assert r.status_code == 503
+    assert client.post("/api/chat", json={"message": "Hi"}).status_code == 503
 
 
-def test_ask_streams_an_answer_from_the_fact_sheet(client, monkeypatch):
+def chat_lines(r) -> list[dict]:
+    return [json.loads(line) for line in r.text.splitlines() if line]
+
+
+def test_setting_up_through_the_chat(client, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr(explain, "allowance", explain._Allowance())
     seen = {}
 
-    def fake_ask(sheet, messages):
-        seen.update(sheet=sheet, messages=messages)
-        yield "Your home goal "
-        yield "is behind."
+    def fake_respond(state, text, today):
+        seen["text"] = text
+        prop = advisor.propose(state, {
+            "summary": "Set up your plan",
+            "profile": {"age": 30, "life_stage": "starting", "monthly_income": 5_000,
+                        "monthly_expenses": 2_500, "cash_savings": 5_000},
+            "add_goals": [{"kind": "emergency"}, {"kind": "retirement"}], "finish_setup": True},
+            today)
+        chat = advisor.chat_of(state)
+        chat["messages"] += [{"role": "user", "content": text},
+                             {"role": "assistant", "content": "Here's your plan.", "proposal": prop}]
+        yield {"type": "text", "text": "Here's your plan."}
+        yield {"type": "proposal", "proposal": advisor.public(prop)}
 
-    monkeypatch.setattr(explain, "ask", fake_ask)
-    assert client.post("/api/ask", json={"messages": [{"role": "user", "content": "Hi"}]}
-                       ).status_code == 409             # nothing to explain before the questions
-    client.post("/api/sample")
-    r = client.post("/api/ask", json={"messages": [{"role": "user", "content": "Why is my home goal behind?"}]})
-    assert r.status_code == 200 and r.text == "Your home goal is behind."
-    assert "Buy a home" in seen["sheet"] and "$4,800" in seen["sheet"]
-    assert seen["messages"] == [{"role": "user", "content": "Why is my home goal behind?"}]
-    assert client.post("/api/ask", json={"messages": []}).status_code == 422
+    monkeypatch.setattr(advisor, "respond", fake_respond)
+    r = client.post("/api/chat", json={"message": "  I'm 30 and just started work.  "})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-ndjson")
+    events = chat_lines(r)
+    assert [e["type"] for e in events] == ["text", "proposal"] and seen["text"] == "I'm 30 and just started work."
+    pid = events[1]["proposal"]["id"]
 
+    chat = client.get("/api/chat").json()            # the conversation was saved
+    assert chat["messages"][-1]["proposal"]["status"] == "pending"
+    assert client.get("/api/overview").status_code == 409     # nothing saved before Accept
+
+    done = client.post(f"/api/chat/proposals/{pid}/accept").json()
+    assert done["proposal"]["status"] == "accepted" and done["setting_up"] is False and done["can_undo"]
+    assert client.get("/api/me").json()["confirmed"] is True
+    assert [g["kind"] for g in client.get("/api/overview").json()["goals"]] == ["emergency", "retirement"]
+    assert client.post(f"/api/chat/proposals/{pid}/accept").status_code == 409
+
+    undone = client.post("/api/chat/undo").json()
+    assert undone["setting_up"] is True and not undone["can_undo"]
+    assert client.post("/api/chat/undo").status_code == 409
+
+    cleared = client.delete("/api/chat").json()
+    assert cleared["messages"] == []
+
+
+def test_chat_limits(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setenv("FA_AI_DAILY_LIMIT", "1")
-    assert client.post("/api/ask", json={"messages": [{"role": "user", "content": "And?"}]}
-                       ).status_code == 429
+    monkeypatch.setattr(explain, "allowance", explain._Allowance())
+    monkeypatch.setattr(advisor, "respond", lambda state, text, today: iter([{"type": "text", "text": "Hi"}]))
+    assert client.post("/api/chat", json={"message": "   "}).status_code == 422
+    assert client.post("/api/chat", json={"message": "x" * 5_000}).status_code == 422
+    assert client.post("/api/chat", json={"message": "Hello"}).status_code == 200
+    assert client.post("/api/chat", json={"message": "Again"}).status_code == 429
+    assert client.post("/api/chat/proposals/nope/decline").status_code == 409
 
 
 def test_web_app_and_docs_are_served(client):

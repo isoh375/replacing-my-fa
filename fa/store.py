@@ -35,7 +35,8 @@ LOCAL_USER = "local"                           # the one user when accounts are 
 
 def empty() -> dict:
     return {"profile": asdict(ClientProfile()), "profile_confirmed": False,
-            "profile_updated": None, "goals": [], "snapshots": []}
+            "profile_updated": None, "goals": [], "snapshots": [],
+            "chat": {"messages": [], "known": [], "undo": None}}
 
 
 def _complete(data: dict) -> dict:

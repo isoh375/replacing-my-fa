@@ -187,5 +187,15 @@ ul.tight { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
 .bubble h3 { margin: .25rem 0 .5rem; font-size: 1rem; }
 .suggestions { margin-bottom: 1rem; }
 .suggestions button { text-align: left; }
+.turn { display: grid; gap: .5rem; }
+.turn.user { justify-items: end; }
+.bubble.error { background: var(--warn-bg); color: var(--warn-ink); border-color: transparent; }
+.proposal { max-width: 46rem; border-width: 2px; }
+.proposal-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+.proposal .changes { margin: .6rem 0; padding-left: 1.25rem; }
+.proposal .changes li { margin: .2rem 0; }
+.proposal .effects { margin: .25rem 0 .75rem; }
+.proposal .effects caption { text-align: left; font-size: .85rem; color: var(--muted); padding-bottom: .25rem; }
+.proposal .effects th { text-align: left; font-weight: 400; }
 .ask-form { display: grid; gap: .5rem; margin-bottom: 1rem; }
 .ask-form textarea { width: 100%; resize: vertical; }
