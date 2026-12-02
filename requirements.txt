@@ -13,7 +13,7 @@ fastapi>=0.115
 uvicorn>=0.30
 python-dotenv>=1.0      # lets uvicorn read a local .env file
 
-# Plain-English explanations
+# The AI adviser
 anthropic>=2.10
 jiter==0.10.0           # pinned for the same reason as pandas: Smart App Control blocks newer builds
 

@@ -1,5 +1,7 @@
 # Replacing My FA
 
+[![Tests](https://github.com/isoh375/replacing-my-fa/actions/workflows/tests.yml/badge.svg)](https://github.com/isoh375/replacing-my-fa/actions/workflows/tests.yml)
+
 A web app that does the core jobs of a Singapore financial adviser (FA). You start
 with a conversation with an AI adviser, the way you would with a human one: it gets to
 know you, works out with you what your goals should be, and sets up your plan once you
@@ -46,7 +48,45 @@ figure is worked out, and puts a dollar figure on what adviser fees cost over a 
 The welcome screen also offers a sample client with six months of history, for
 looking around without entering anything.
 
+## The AI adviser
+
+An adviser's real value is the conversation: understanding your life, deciding with you
+what matters most, and explaining what the numbers mean. Your adviser provides that
+with Claude (Anthropic's model, `claude-opus-5-5` by default), but the calculators stay
+in charge and you stay in control:
+
+- **The model talks; the app calculates.** The model never works out a figure. It
+  changes the plan only through one tool, `propose_changes`, which takes profile
+  figures and goals to add, change or remove. `fa/advisor.py` checks each proposal
+  with the same rules as the app's forms (`fa/edits.py`), costs it with the same
+  engines every page uses, and sends the results back to the model so it can explain
+  them.
+- **Nothing is saved until you accept.** Each proposal appears as a card listing
+  exactly what will change, written by the app rather than the model, and what it
+  does to your plan: take-home pay, money left over, what your goals need, your
+  chance of reaching your retirement target. Accepting checks it again against your
+  plan as it is now. The last accepted change can be undone, unless you have changed
+  the plan since.
+- **It answers from your figures.** Once your plan is set up, each message is sent
+  with a fact sheet built by `fa/explain.py`: your profile, spending and 50/30/20
+  check, goals and their status, protection gaps, CPF projection, retirement
+  simulation, matched schemes and the to-do list. The model is told not to invent
+  figures or rules, to say when something isn't covered and point to the page that
+  is, and not to name products, funds or insurers.
+- **Privacy.** The fact sheet and the conversation are sent to Anthropic's API; email
+  addresses and account ids are not. The conversation is saved with your plan, so it
+  is encrypted with it when `FA_ENCRYPTION_KEY` is set, and deleted with it.
+- **Cost control.** Each person can send 40 messages a day (`FA_AI_DAILY_LIMIT`), each
+  capped at 4,000 characters, and each reply reuses a cached copy of the instructions.
+- **Off by default.** Without `ANTHROPIC_API_KEY` the app sets up plans with the
+  guided interview, the chat says it is switched off, and everything else works as
+  before. The tests replace the model with a scripted stand-in, so they run offline
+  and cost nothing.
+
 ## The goal interview framework
+
+This is the guided form, used when the AI adviser is switched off or for anyone who
+prefers a form, and the same layered approach the adviser is told to follow.
 
 Most people cannot name their financial goals when asked directly, which is why a
 good adviser asks about their life instead. The interview starts with a fact-find of
@@ -110,41 +150,6 @@ language model, so the app runs offline with no API key.
 | The annual review | An ordered to-do list on the Home page. |
 | The conversation | Your adviser: Claude, an AI model, sets up and updates the plan with you through proposals you accept, and explains it using only the figures the app has worked out. |
 
-## The AI adviser
-
-An adviser's real value is the conversation: understanding your life, deciding with you
-what matters most, and explaining what the numbers mean. Your adviser provides that
-with Claude (Anthropic's model, `claude-opus-5-5` by default), but the calculators stay
-in charge and you stay in control:
-
-- **The model talks; the app calculates.** The model never works out a figure. It
-  changes the plan only through one tool, `propose_changes`, which takes profile
-  figures and goals to add, change or remove. `fa/advisor.py` checks each proposal
-  with the same rules as the app's forms (`fa/edits.py`), costs it with the same
-  engines every page uses, and sends the results back to the model so it can explain
-  them.
-- **Nothing is saved until you accept.** Each proposal appears as a card listing
-  exactly what will change, written by the app rather than the model, and what it
-  does to your plan: take-home pay, money left over, what your goals need, your
-  chance of reaching your retirement target. Accepting checks it again against your
-  plan as it is now. The last accepted change can be undone, unless you have changed
-  the plan since.
-- **It answers from your figures.** Once your plan is set up, each message is sent
-  with a fact sheet built by `fa/explain.py`: your profile, spending and 50/30/20
-  check, goals and their status, protection gaps, CPF projection, retirement
-  simulation, matched schemes and the to-do list. The model is told not to invent
-  figures or rules, to say when something isn't covered and point to the page that
-  is, and not to name products, funds or insurers.
-- **Privacy.** The fact sheet and the conversation are sent to Anthropic's API; email
-  addresses and account ids are not. The conversation is saved with your plan, so it
-  is encrypted with it when `FA_ENCRYPTION_KEY` is set, and deleted with it.
-- **Cost control.** Each person can send 40 messages a day (`FA_AI_DAILY_LIMIT`), each
-  capped at 4,000 characters, and each reply reuses a cached copy of the instructions.
-- **Off by default.** Without `ANTHROPIC_API_KEY` the app sets up plans with the
-  guided interview, the chat says it is switched off, and everything else works as
-  before. The tests replace the model with a scripted stand-in, so they run offline
-  and cost nothing.
-
 ## Run it on your own computer
 
 ```bash
@@ -153,12 +158,14 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Then start either front end. Both save to `data/app.db` (SQLite, ignored by git) and
-share it, so a plan made in one opens in the other.
+Copy `.env.example` to `.env` (and `.streamlit/secrets.toml.example` to
+`.streamlit/secrets.toml` for the Streamlit app), and add your `ANTHROPIC_API_KEY` to
+turn on the AI adviser. Then start either front end. Both save to `data/app.db`
+(SQLite, ignored by git) and share it, so a plan made in one opens in the other.
 
 ```bash
-uvicorn api.main:app --reload         # web app at http://localhost:8000, API docs at /docs
-streamlit run app.py                  # Streamlit app at http://localhost:8501
+uvicorn api.main:app --reload --env-file .env   # web app at http://localhost:8000, API docs at /docs
+streamlit run app.py                            # Streamlit app at http://localhost:8501
 ```
 
 Without `FA_ACCOUNTS=1` there is a single local user and no sign-in screen. Run the
@@ -166,7 +173,7 @@ tests with `pytest`.
 
 On Windows with Smart App Control, the `streamlit.exe` and `uvicorn.exe` launchers can be
 blocked. Start them through Python instead: `python -m streamlit run app.py`,
-`python -m uvicorn api.main:app --reload` and `python -m pytest`.
+`python -m uvicorn api.main:app --reload --env-file .env` and `python -m pytest`.
 
 ## Accounts, storage and privacy
 
