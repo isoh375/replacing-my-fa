@@ -22,6 +22,20 @@ figure is worked out, and puts a dollar figure on what adviser fees cost over a 
 > For education only. This is a student portfolio project, not financial advice, and
 > the author is not a licensed financial adviser.
 
+## Screenshots
+
+![Your adviser: the reply to a pay rise, with a proposal card listing each change and its effect on the plan](docs/screenshots/adviser.png)
+
+*Your adviser, replying to "my salary just went up to $5,500". The reply is a real
+Claude response for the sample client. The card underneath is written by the app:
+it lists each change and works out its effect with the same calculators every page
+uses. Nothing is saved until Accept.*
+
+| Home | Spending | Investing |
+|---|---|---|
+| ![Home: net worth, money left over, goal progress and status](docs/screenshots/home.png) | ![Spending: needs, wants and saving against the 50/30/20 guide](docs/screenshots/spending.png) | ![Investing: model portfolio and 2,000 simulated market paths against the retirement target](docs/screenshots/investing.png) |
+| Goals in funding order, with what each needs a month | Take-home pay split into needs, wants and saving | A model portfolio, and the chance of reaching the retirement target |
+
 ## How you use it
 
 1. **Talk it through first.** Before any page opens, you chat with the adviser about

@@ -9,20 +9,34 @@ function inline(text) {
       ? html`<strong key=${i}>${part.slice(2, -2)}</strong>` : part);
 }
 
+const BULLET = /^\s*([-*•]|\d+[.)])\s+/;
+const HEADING = /^#{1,4}\s+/;
+
+// Lines are grouped into runs of the same kind, so a list straight after a line of
+// text (with no blank line between) still shows as a list.
 function Formatted({ text }) {
-  const blocks = text.trim().split(/\n{2,}/);
-  return blocks.map((block, i) => {
-    const lines = block.split("\n").filter((l) => l.trim());
-    const bullet = /^\s*([-*•]|\d+[.)])\s+/;
-    if (lines.length && lines.every((l) => bullet.test(l))) {
-      const ordered = /^\s*\d/.test(lines[0]);
-      const items = lines.map((l, j) => html`<li key=${j}>${inline(l.replace(bullet, ""))}</li>`);
-      return ordered ? html`<ol key=${i}>${items}</ol>` : html`<ul key=${i}>${items}</ul>`;
+  const out = [];
+  text.trim().split(/\n{2,}/).forEach((block, i) => {
+    const groups = [];
+    for (const line of block.split("\n").filter((l) => l.trim())) {
+      const kind = BULLET.test(line) ? (/^\s*\d/.test(line) ? "ol" : "ul") : HEADING.test(line) ? "h" : "p";
+      const last = groups[groups.length - 1];
+      if (last && last.kind === kind && kind !== "h") last.lines.push(line);
+      else groups.push({ kind, lines: [line] });
     }
-    const heading = block.match(/^#{1,4}\s+(.*)$/);
-    if (heading && lines.length === 1) return html`<h3 key=${i}>${inline(heading[1])}</h3>`;
-    return html`<p key=${i}>${lines.map((l, j) => html`<span key=${j}>${j ? html`<br />` : ""}${inline(l.replace(/^#{1,4}\s+/, ""))}</span>`)}</p>`;
+    groups.forEach(({ kind, lines }, j) => {
+      const key = `${i}.${j}`;
+      if (kind === "ul" || kind === "ol") {
+        const items = lines.map((l, k) => html`<li key=${k}>${inline(l.replace(BULLET, ""))}</li>`);
+        out.push(kind === "ol" ? html`<ol key=${key}>${items}</ol>` : html`<ul key=${key}>${items}</ul>`);
+      } else if (kind === "h") {
+        out.push(html`<h3 key=${key}>${inline(lines[0].replace(HEADING, ""))}</h3>`);
+      } else {
+        out.push(html`<p key=${key}>${lines.map((l, k) => html`<span key=${k}>${k ? html`<br />` : ""}${inline(l)}</span>`)}</p>`);
+      }
+    });
   });
+  return out;
 }
 
 const STATUS = {
